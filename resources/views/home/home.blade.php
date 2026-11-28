@@ -820,10 +820,10 @@
 					<div class="home-footer__logos" aria-label="Company certifications">
 						<div class="home-footer__logo"><img src="{{ asset('logo/ISO_9001-2015.svg.webp') }}" alt="ISO 9001"></div>
 						<div class="home-footer__logo"><img src="{{ asset('logo/GMP-black-Logo-Vector.svg--300x300.png') }}" alt="GMP"></div>
-						<div class="home-footer__logo"><img src="{{ asset('logo/training-fssc-22000.png') }}" alt="FSSC 22000"></div>
+						<!-- <div class="home-footer__logo"><img src="{{ asset('logo/training-fssc-22000.png') }}" alt="FSSC 22000"></div> -->
 						<div class="home-footer__logo"><img src="{{ asset('logo/pngtree-iso-22000-label-vector-png-image_15406633.png') }}" alt="ISO 22000"></div>
-						<div class="home-footer__logo"><img src="{{ asset('logo/brcgs-packaging-materials-certificated9872.logowik.com.webp') }}" alt="BRC Packaging Material"></div>
-						<div class="home-footer__logo"><img src="{{ asset('logo/Halal_Indonesia.svg') }}" alt="Halal"></div>
+						<!-- <div class="home-footer__logo"><img src="{{ asset('logo/brcgs-packaging-materials-certificated9872.logowik.com.webp') }}" alt="BRC Packaging Material"></div>
+						<div class="home-footer__logo"><img src="{{ asset('logo/Halal_Indonesia.svg') }}" alt="Halal"></div> -->
 					</div>
 				</div>
 			</div>
