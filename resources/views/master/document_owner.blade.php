@@ -5,7 +5,7 @@
 	<div class="page-header document-review-header">
 		<div>
 			<h2>Document Review &amp; Owner Management</h2>
-			<p class="text-muted">Manage SOP/WI document owners, revision dates, and annual review status.</p>
+			<p class="text-muted">Manage SOP/WI Document Owners and annual review status.</p>
 		</div>
 		@if($canManageOwner && empty($missingColumns))
 		<button type="button" class="btn btn-primary" id="preview-review-reminders"
@@ -22,6 +22,9 @@
 		<strong>{{ implode(', ', $missingColumns) }}</strong>.
 	</div>
 	@else
+	@if(!$multiOwnerAvailable)
+	<div class="alert alert-warning">Multi-owner review is unavailable until the additive document owner review migration has been applied. Existing single-owner records remain readable.</div>
+	@endif
 	@if(Session::has('data'))
 	<div class="alert alert-danger">{{ Session::get('data') }}</div>
 	@endif
@@ -141,7 +144,7 @@
 		<div><strong>Selected:</strong> <span id="selected-document-count">0 documents</span></div>
 		<div class="bulk-actions">
 			<label class="checkbox-inline"><input type="checkbox" class="select-all-documents"> Select All on this page</label>
-			<button type="button" class="btn btn-primary bulk-action-button" data-bulk-action="owner" disabled>Set Owner</button>
+			<button type="button" class="btn btn-primary bulk-action-button" data-bulk-action="owner" disabled>Assign owners to selected</button>
 		</div>
 	</div>
 	@endif
@@ -150,19 +153,36 @@
 		<table class="table table-bordered table-hover document-table">
 			<thead><tr>
 				@if($canManageOwner)<th class="selection-column"><input type="checkbox" class="select-all-documents" aria-label="Select all current page"></th>@endif
-				<th>Doc ID</th><th>Description</th><th>Division</th><th>Category</th><th>Owner</th><th>Revision Date</th><th>Last Review Date</th><th>Next Review Date</th><th>Review Status</th><th>Review Notes</th><th>Action</th>
+				<th>Doc ID</th><th>Description</th><th>Division</th><th>Category</th><th>Document Owners</th><th>Revision Date</th><th>Last Review Date</th><th>Next Review Date</th><th>Review Status</th><th>Review Notes</th><th>Action</th>
 			</tr></thead>
 			<tbody>
 				@forelse($documents as $document)
 				<?php
-					$reviewStatus = strtoupper((string) $document->REVIEWED);
+					$reviewStatus = strtoupper((string) ($document->FINAL_REVIEW_STATUS ?: $document->REVIEWED));
 					$reviewIsDue = (bool) $document->ANNUAL_REVIEW_DUE;
 					$isCurrentReview = (bool) $document->REVIEWED_FOR_CURRENT_REVISION;
-					$showReviewAction = $currentUserId && (int) $document->OWNER_ID === (int) $currentUserId
+					$showReviewAction = $currentUserId && in_array((int) $currentUserId, $document->ASSIGNED_OWNER_IDS, true)
 						&& $document->DOCSTATUS === 'Active';
-					$canReviewDocument = $showReviewAction && $reviewIsDue;
+					$canReviewDocument = $showReviewAction && $reviewIsDue && !$document->MY_REVIEW && $reviewStatus !== 'NOK';
+					$assignedOwnerLabels = [];
+					foreach ($document->ASSIGNED_OWNER_NAMES as $ownerIndex => $ownerName) {
+						$assignedOwnerId = $document->ASSIGNED_OWNER_IDS[$ownerIndex];
+						$ownerResponse = isset($document->OWNER_RESPONSES[$assignedOwnerId]) ? $document->OWNER_RESPONSES[$assignedOwnerId] : null;
+						$assignedOwnerLabels[] = $ownerName.' ('.($ownerResponse ? $ownerResponse->REVIEWED : 'Waiting').')';
+					}
+					$assignedOwnerLabel = count($assignedOwnerLabels) ? implode(', ', $assignedOwnerLabels) : 'Not Assigned';
+					$reviewNoteLabel = $document->REVIEW_NOTE;
+					if (count($document->OWNER_RESPONSES)) {
+						$reviewNoteParts = [];
+						foreach ($document->OWNER_RESPONSES as $ownerResponse) {
+							if ($ownerResponse->REVIEW_NOTE) $reviewNoteParts[] = $ownerResponse->REVIEW_NOTE;
+						}
+						$reviewNoteLabel = count($reviewNoteParts) ? implode(' | ', $reviewNoteParts) : null;
+					}
 					if (!$document->EFFECTIVE_REVISION_DATE && !$document->REVIEWED_AT) {
 						$reviewLabel = 'NOT SET';
+					} elseif ($reviewStatus === 'PENDING') {
+						$reviewLabel = 'PENDING ('.$document->REVIEW_PROGRESS.')';
 					} elseif ($reviewIsDue) {
 						$reviewLabel = 'NEEDS REVIEW';
 					} elseif ($isCurrentReview && in_array($reviewStatus, ['OK', 'NOK'], true)) {
@@ -170,12 +190,12 @@
 					} else {
 						$reviewLabel = 'NOT DUE';
 					}
-					$reviewClass = $reviewLabel === 'OK' ? 'label-success' : ($reviewLabel === 'NOK' ? 'label-danger' : ($reviewLabel === 'NEEDS REVIEW' ? 'label-warning' : 'label-default'));
+					$reviewClass = $reviewStatus === 'OK' ? 'label-success' : ($reviewStatus === 'NOK' ? 'label-danger' : (($reviewIsDue || $reviewStatus === 'PENDING') ? 'label-warning' : 'label-default'));
 				?>
 				<tr>
 					@if($canManageOwner)
 					<td><input type="checkbox" class="document-selection" value="{{ base64_encode(json_encode([$document->DOCID, $document->DOCREV])) }}"
-						data-current-owner="{{ $document->owner ? $document->owner->name : 'Not Assigned' }}"></td>
+						data-current-owner="{{ $assignedOwnerLabel }}" data-current-owner-ids="{{ implode(',', array_map('intval', $document->ASSIGNED_OWNER_IDS)) }}"></td>
 					@endif
 					<td class="document-id">{{ $document->DOCID }}<small>Rev {{ $document->DOCREV }}</small></td>
 					<td>{{ $document->DOCDESC }}</td>
@@ -183,35 +203,29 @@
 					<td><span class="category-badge">{{ $document->CATID }}</span></td>
 					<td>
 						@if($canManageOwner)
-						<form method="post" action="{{ route('document_owner.single') }}" class="single-owner-form">
-							{{ csrf_field() }}
-							<input type="hidden" name="document_id" value="{{ $document->DOCID }}">
-							<input type="hidden" name="document_revision" value="{{ $document->DOCREV }}">
-							<button type="button" class="btn btn-default btn-xs single-owner-trigger" aria-expanded="false">
-								<span class="single-owner-label">{{ $document->owner ? $document->owner->name : 'Not Assigned' }}</span> <span class="caret"></span>
-							</button>
-							<div class="owner-picker single-owner-picker" hidden>
-								<input type="search" class="form-control input-sm owner-picker-search" placeholder="Search owner..." autocomplete="off" aria-label="Search owner for {{ $document->DOCID }}">
-								<div class="owner-picker-options" role="listbox" aria-label="Owners">
-									<button type="button" class="owner-picker-option" data-owner-id="">Not Assigned</button>
-									@foreach($ownerUsers as $ownerUser)
-									<button type="button" class="owner-picker-option" data-owner-id="{{ $ownerUser->id }}">{{ $ownerUser->username }} - {{ $ownerUser->name }}</button>
-									@endforeach
-									<div class="owner-picker-empty" hidden>No users found.</div>
-								</div>
+							<div class="owner-summary">
+							@if(count($document->ASSIGNED_OWNER_NAMES))
+								@foreach($document->ASSIGNED_OWNER_NAMES as $ownerIndex => $ownerName)
+								<?php $ownerId = $document->ASSIGNED_OWNER_IDS[$ownerIndex]; $ownerResponse = isset($document->OWNER_RESPONSES[$ownerId]) ? $document->OWNER_RESPONSES[$ownerId] : null; ?>
+									<span class="owner-chip"><span>{{ $ownerName }}</span><small>{{ $ownerResponse ? $ownerResponse->REVIEWED : 'Waiting' }}</small></span>
+								@endforeach
+							@else
+								<span class="text-muted">Belum ditugaskan</span>
+							@endif
 							</div>
-						</form>
-						@elseif($document->owner)
-						{{ $document->owner->name }}
+							<button type="button" class="btn btn-default btn-xs edit-document-owners"
+								data-document-token="{{ base64_encode(json_encode([$document->DOCID, $document->DOCREV])) }}"
+								data-current-owner-ids="{{ implode(',', array_map('intval', $document->ASSIGNED_OWNER_IDS)) }}"
+								data-current-owner="{{ $assignedOwnerLabel }}">Kelola owner</button>
 						@else
-						<span class="label label-default">Not Assigned</span>
+						{{ $assignedOwnerLabel }}
 						@endif
 					</td>
 					<td>{{ $document->EFFECTIVE_REVISION_DATE ? date('d-m-Y', strtotime($document->EFFECTIVE_REVISION_DATE)) : '—' }}</td>
 					<td>{{ $document->REVIEWED_AT ? date('d-m-Y', strtotime($document->REVIEWED_AT)) : '—' }}</td>
 					<td>{{ $document->NEXT_REVIEW_DATE ? date('d-m-Y', strtotime($document->NEXT_REVIEW_DATE)) : '—' }}</td>
 					<td><span class="label {{ $reviewClass }}">{{ $reviewLabel }}</span></td>
-					<td class="review-note">{{ $document->REVIEW_NOTE ?: 'No review note' }}</td>
+					<td class="review-note">{{ $reviewNoteLabel ?: 'No review note' }}</td>
 					<td>
 						<div class="document-actions">
 						@if($showReviewAction && $canReviewDocument)
@@ -221,7 +235,11 @@
 							data-document-description="{{ $document->DOCDESC }}"
 							data-revision-date="{{ $document->EFFECTIVE_REVISION_DATE ? date('d-m-Y', strtotime($document->EFFECTIVE_REVISION_DATE)) : 'Not Set' }}"
 							data-next-review-date="{{ $document->NEXT_REVIEW_DATE ? date('d-m-Y', strtotime($document->NEXT_REVIEW_DATE)) : 'Not Set' }}"
-							data-owner-name="{{ $document->owner ? $document->owner->name : '' }}">Review</button>
+							data-owner-name="{{ $assignedOwnerLabel }}">Review</button>
+						@elseif($showReviewAction && $document->MY_REVIEW)
+						<button type="button" class="btn btn-default btn-xs document-review-disabled" disabled title="Your review has been recorded." aria-label="Review already submitted">Submitted</button>
+						@elseif($showReviewAction && $reviewStatus === 'NOK')
+						<button type="button" class="btn btn-default btn-xs document-review-disabled" disabled title="Final result is NOK." aria-label="Review completed with NOK">NOK</button>
 						@elseif($showReviewAction)
 						<button type="button" class="btn btn-default btn-xs document-review-disabled" disabled title="Annual review belum jatuh tempo." aria-label="Review belum jatuh tempo">Review</button>
 						@endif
@@ -263,27 +281,39 @@
 						<h4 class="modal-title" id="bulkActionTitle">Bulk Document Action</h4>
 					</div>
 					<div class="modal-body">
-						<p>Selected documents: <strong id="modal-selected-count">0</strong></p>
+						<p class="owner-modal-count"><strong id="modal-selected-count">0</strong> dokumen dipilih</p>
 						<p id="modal-current-owners" class="text-muted"></p>
 						<div class="form-group action-owner">
-							<label>Document Owner</label>
-							<input type="hidden" id="bulk_owner_id" name="owner_id">
-							<div class="owner-picker bulk-owner-picker">
-								<input type="search" class="form-control input-sm owner-picker-search" placeholder="Search username or name..." autocomplete="off" aria-label="Search bulk document owners">
-								<div class="owner-picker-options" role="listbox" aria-label="Owners">
-									<button type="button" class="owner-picker-option" data-owner-id="">Not Assigned</button>
-								@foreach($ownerUsers as $ownerUser)
-									<button type="button" class="owner-picker-option" data-owner-id="{{ $ownerUser->id }}">{{ $ownerUser->username }} - {{ $ownerUser->name }}</button>
-								@endforeach
-									<div class="owner-picker-empty" hidden>No users found.</div>
-								</div>
+							<label>Document Owners</label>
+							@if($multiOwnerAvailable)
+							<p class="help-block owner-modal-instructions">Pilih semua orang yang bertanggung jawab. Daftar owner yang dipilih akan diterapkan ke setiap dokumen.</p>
+							<div class="owner-picker-search-wrap">
+								<input type="search" id="owner-picker-search" class="form-control" placeholder="Cari nama atau username..." autocomplete="off">
 							</div>
-							<p class="help-block">Selected owner: <strong id="bulk-owner-selected">None</strong></p>
+							<div class="owner-choice-list" id="bulk-owner-options">
+								@foreach($ownerUsers as $ownerUser)
+								<label class="owner-choice" data-owner-search="{{ strtolower($ownerUser->username.' '.$ownerUser->name) }}">
+									<input type="checkbox" name="owner_ids[]" value="{{ $ownerUser->id }}">
+									<span><strong>{{ $ownerUser->name ?: $ownerUser->username }}</strong><small>{{ $ownerUser->username }}</small></span>
+								</label>
+								@endforeach
+								<p class="owner-choice-empty text-muted" hidden>Tidak ada owner yang cocok.</p>
+							</div>
+							<div class="owner-selection-summary"><strong><span id="owner-selection-count">0</span> owner dipilih</strong><span id="owner-selection-names" class="text-muted"></span></div>
+							<div class="alert alert-warning owner-empty-warning">Jika tidak memilih owner, semua owner pada dokumen terpilih akan dihapus.</div>
+							@else
+							<select id="bulk_owner_id" name="owner_id" class="form-control">
+								<option value="">Not Assigned</option>
+								@foreach($ownerUsers as $ownerUser)
+								<option value="{{ $ownerUser->id }}">{{ $ownerUser->username }} - {{ $ownerUser->name }}</option>
+								@endforeach
+							</select>
+							@endif
 						</div>
 					</div>
 					<div class="modal-footer">
 						<button type="button" class="btn btn-default" data-dismiss="modal">Cancel</button>
-						<button type="submit" class="btn btn-primary" id="save-bulk-action">Save</button>
+						<button type="submit" class="btn btn-primary" id="save-bulk-action">Simpan owner</button>
 					</div>
 				</form>
 			</div>
@@ -390,6 +420,10 @@
 	.active-filter-indicator a { margin-left:8px; }
 	.bulk-toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:16px 0 10px; padding:12px 14px; border:1px solid #ccc; border-radius:3px; background:#f5f5f5; }
 	.bulk-actions { display:flex; align-items:center; gap:8px; }
+	.owner-summary { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:6px; }
+	.owner-chip { display:inline-flex; align-items:center; gap:6px; max-width:100%; padding:4px 7px; border:1px solid #d8dee5; border-radius:14px; background:#f7f9fb; color:#333; font-size:12px; }
+	.owner-chip > span { overflow-wrap:anywhere; }
+	.owner-chip small { color:#666; white-space:nowrap; }
 	.document-table-wrap { border:1px solid #ccc; border-radius:3px; }
 	.document-table { margin:0; background:#fff; }
 	.document-table thead th { position:sticky; top:0; z-index:1; background:#666; color:#fff; font-size:12px; font-weight:700; }
@@ -405,25 +439,32 @@
 	.document-view-button { color:#333; }
 	.document-view-button:hover, .document-view-button:focus { color:#23527c; border-color:#adadad; background:#e6e6e6; }
 	.empty-state { padding:32px !important; color:#555; text-align:center; }
-	.action-owner { display:none; }
-	.single-owner-form { min-width:150px; }
-	.single-owner-form { position:relative; }
-	.owner-picker { padding:8px; border:1px solid #ccc; border-radius:3px; background:#fff; box-shadow:0 3px 9px rgba(0,0,0,.18); }
-	.single-owner-picker { position:fixed; z-index:1100; width:230px; }
-	.owner-picker-search { margin-bottom:6px; }
-	.owner-picker-options { max-height:190px; overflow-y:auto; }
-	.owner-picker-option { display:block; width:100%; padding:6px 8px; border:0; background:#fff; color:#333; text-align:left; }
-	.owner-picker-option:hover, .owner-picker-option:focus { background:#337ab7; color:#fff; outline:0; }
-	.owner-picker-option.active { background:#337ab7; color:#fff; }
-	.owner-picker-option[hidden], .owner-picker-empty[hidden], .owner-update-notice[hidden] { display:none !important; }
-	.owner-picker-empty { padding:7px 8px; color:#666; }
-	.bulk-owner-picker { max-width:420px; }
+	.action-owner { margin:18px 0 0; }
+	.owner-modal-count { padding:10px 12px; border-radius:4px; background:#f4f7fa; }
+	.owner-modal-instructions { margin:0 0 10px; }
+	.owner-picker-search-wrap { margin-bottom:8px; }
+	.owner-choice-list { max-height:300px; overflow-y:auto; border:1px solid #d5dce3; border-radius:4px; }
+	.owner-choice { display:flex; align-items:center; gap:10px; margin:0; padding:9px 11px; border-bottom:1px solid #edf0f2; cursor:pointer; }
+	.owner-choice:last-of-type { border-bottom:0; }
+	.owner-choice:hover { background:#f5f8fb; }
+	.owner-choice input { flex:0 0 auto; width:17px; height:17px; margin:0; }
+	.owner-choice > span { display:flex; flex-direction:column; min-width:0; }
+	.owner-choice > span strong { color:#333; font-weight:600; }
+	.owner-choice > span small { color:#666; }
+	.owner-choice[hidden], .owner-choice-empty[hidden], .owner-update-notice[hidden] { display:none !important; }
+	.owner-choice-empty { margin:0; padding:12px; }
+	.owner-selection-summary { display:flex; flex-direction:column; gap:3px; margin:10px 0; }
+	.owner-selection-summary #owner-selection-names { font-size:12px; overflow-wrap:anywhere; }
+	.owner-empty-warning { margin:10px 0 0; padding:8px 10px; font-size:12px; }
 	.owner-update-notice { position:fixed; top:15px; right:20px; z-index:1100; box-shadow:0 2px 7px rgba(0,0,0,.18); }
 	@media (max-width:767px) {
 		.document-review-header { align-items:flex-start; }
 		.document-review-header h2 { font-size:20px; }
 		.filter-actions, .bulk-toolbar { align-items:flex-start; flex-direction:column; }
-		.bulk-actions { flex-wrap:wrap; }
+		.bulk-actions { flex-wrap:wrap; width:100%; }
+		.owner-choice-list { max-height:45vh; }
+		#bulkActionModal .modal-dialog { margin:10px; }
+		#bulkActionModal .modal-body { max-height:calc(100vh - 145px); overflow-y:auto; }
 		.summary-card { min-height:76px; padding:12px; }
 		.summary-card strong { font-size:21px; }
 		.document-table { min-width:760px; }
@@ -434,6 +475,38 @@
 <script>
 	(function ($) {
 		var selectedAction = '';
+		function normalizedOwnerIds(value) {
+			return (value || '').split(',').filter(function (id) { return id !== ''; }).sort();
+		}
+		function updateOwnerSelectionSummary() {
+			var selected = $('#bulk-owner-options input[name="owner_ids[]"]:checked');
+			$('#owner-selection-count').text(selected.length);
+			$('#owner-selection-names').text(selected.map(function () {
+				return $(this).closest('.owner-choice').find('strong').text();
+			}).get().join(', '));
+		}
+		function openOwnerEditor(tokens, ownerIds, currentOwnerText, mixedOwners) {
+			selectedAction = 'owner';
+			$('#bulk_action').val(selectedAction);
+			$('#bulkActionTitle').text(tokens.length === 1 ? 'Kelola Document Owner' : 'Atur owner untuk beberapa dokumen');
+			$('#save-bulk-action').text('Simpan owner');
+			var inputContainer = $('#selected-document-inputs').empty();
+			$.each(tokens, function (_, token) {
+				$('<input>').attr({type: 'hidden', name: 'selected_documents[]', value: token}).appendTo(inputContainer);
+			});
+			$('#modal-selected-count').text(tokens.length);
+			$('#modal-current-owners').text(mixedOwners
+				? 'Penugasan saat ini berbeda-beda. Pilih daftar owner lengkap yang akan digunakan untuk semua dokumen.'
+				: 'Owner saat ini: ' + (currentOwnerText || 'Belum ditugaskan'));
+			$('#owner-picker-search').val('').trigger('input');
+			$('#bulk-owner-options input[name="owner_ids[]"]').prop('checked', false);
+			$.each(ownerIds || [], function (_, id) {
+				$('#bulk-owner-options input[name="owner_ids[]"][value="' + id + '"]').prop('checked', true);
+			});
+			$('#bulk_owner_id').val(ownerIds && ownerIds.length ? ownerIds[0] : '');
+			updateOwnerSelectionSummary();
+			$('#bulkActionModal').modal('show');
+		}
 		function updateSelectionState() {
 			var count = $('.document-selection:checked').length;
 			$('#selected-document-count').text(count + ' document' + (count === 1 ? '' : 's'));
@@ -446,78 +519,38 @@
 			updateSelectionState();
 		});
 		$(document).on('change', '.document-selection', updateSelectionState);
-		$(document).on('click', '.single-owner-trigger', function () {
-			var picker = $(this).siblings('.single-owner-picker');
-			var position = this.getBoundingClientRect();
-			$('.single-owner-picker').not(picker).prop('hidden', true);
-			$('.single-owner-trigger').not(this).attr('aria-expanded', 'false');
-			picker.css({top: position.bottom + 'px', left: Math.min(position.left, window.innerWidth - 240) + 'px'})
-				.prop('hidden', false).find('.owner-picker-search').val('').trigger('input').trigger('focus');
-			$(this).attr('aria-expanded', 'true');
+		$('.bulk-action-button').on('click', function () {
+			var selectedDocuments = $('.document-selection:checked');
+			var tokens = [];
+			$('.document-selection:checked').each(function () {
+				tokens.push($(this).val());
+			});
+			var currentOwnerIds = selectedDocuments.map(function () {
+				return normalizedOwnerIds($(this).attr('data-current-owner-ids')).join(',');
+			}).get();
+			var uniqueOwnerSets = currentOwnerIds.filter(function (ids, index, values) { return values.indexOf(ids) === index; });
+			var mixedOwners = uniqueOwnerSets.length > 1;
+			var initialOwnerIds = mixedOwners ? [] : normalizedOwnerIds(currentOwnerIds[0]);
+			var currentOwners = selectedDocuments.map(function () { return $(this).attr('data-current-owner'); }).get()
+				.filter(function (owner, index, owners) { return owners.indexOf(owner) === index; });
+			openOwnerEditor(tokens, initialOwnerIds, mixedOwners ? '' : currentOwners[0], mixedOwners);
 		});
-		$(document).on('click', function (event) {
-			if (!$(event.target).closest('.single-owner-form').length) {
-				$('.single-owner-picker').prop('hidden', true);
-				$('.single-owner-trigger').attr('aria-expanded', 'false');
-			}
+		$(document).on('click', '.edit-document-owners', function () {
+			var button = $(this);
+			openOwnerEditor([button.attr('data-document-token')], normalizedOwnerIds(button.attr('data-current-owner-ids')),
+				button.attr('data-current-owner'), false);
 		});
-		$(document).on('input', '.owner-picker-search', function () {
-			var search = $(this).val().toLowerCase();
-			var picker = $(this).closest('.owner-picker');
+		$('#owner-picker-search').on('input', function () {
+			var search = $.trim($(this).val().toLowerCase());
 			var visibleCount = 0;
-			picker.find('.owner-picker-option').each(function () {
-				var option = $(this);
-				var matches = option.text().toLowerCase().indexOf(search) !== -1;
-				option.prop('hidden', !matches);
+			$('.owner-choice').each(function () {
+				var matches = $(this).attr('data-owner-search').indexOf(search) !== -1;
+				$(this).prop('hidden', !matches);
 				if (matches) visibleCount++;
 			});
-			picker.find('.owner-picker-empty').prop('hidden', visibleCount !== 0);
+			$('.owner-choice-empty').prop('hidden', visibleCount > 0);
 		});
-		$(document).on('click', '.single-owner-picker .owner-picker-option', function () {
-			var option = $(this);
-			var form = option.closest('.single-owner-form');
-			$.ajax({
-				url: form.attr('action'),
-				method: 'POST',
-				dataType: 'json',
-				data: form.serialize() + '&owner_id=' + encodeURIComponent(option.attr('data-owner-id')),
-				headers: {'Accept': 'application/json'}
-			}).done(function (response) {
-				form.find('.single-owner-label').text(response.owner_name || 'Not Assigned');
-				form.find('.single-owner-trigger').attr('aria-expanded', 'false');
-				form.find('.single-owner-picker').prop('hidden', true);
-				$('#owner-update-notice').removeClass('alert-danger').addClass('alert-success')
-					.text(response.message).prop('hidden', false);
-				window.setTimeout(function () { $('#owner-update-notice').prop('hidden', true); }, 3000);
-			}).fail(function (xhr) {
-				var response = xhr.responseJSON || {};
-				$('#owner-update-notice').removeClass('alert-success').addClass('alert-danger')
-					.text(response.message || 'Owner update failed. Please try again.').prop('hidden', false);
-			});
-		});
-		$('.bulk-action-button').on('click', function () {
-			selectedAction = $(this).data('bulk-action');
-			$('#bulk_action').val(selectedAction);
-			$('#bulkActionTitle').text('Set Document Owner');
-			$('#save-bulk-action').text('Save Owner');
-			$('.action-owner').show();
-			var inputContainer = $('#selected-document-inputs').empty();
-			$('.document-selection:checked').each(function () {
-				$('<input>').attr({type: 'hidden', name: 'selected_documents[]', value: $(this).val()}).appendTo(inputContainer);
-			});
-			$('#modal-selected-count').text($('.document-selection:checked').length);
-			var currentOwners = $('.document-selection:checked').map(function () {
-				return $(this).attr('data-current-owner');
-			}).get().filter(function (owner, index, owners) {
-				return owners.indexOf(owner) === index;
-			});
-			$('#modal-current-owners').text('Current owners: ' + (currentOwners.length > 1 ? 'Mixed' : (currentOwners[0] || 'Not Assigned')));
-			$('#bulk_owner_id').val('').attr('data-owner-selected', 'false');
-			$('#bulk-owner-selected').text('None');
-			$('.bulk-owner-picker .owner-picker-search').val('').trigger('input');
-			$('#bulk_owner_id').prop('required', false);
-			$('#bulkActionModal').modal('show');
-		});
+		$(document).on('change', '#bulk-owner-options input[name="owner_ids[]"]', updateOwnerSelectionSummary);
 		$('#preview-review-reminders').on('click', function () {
 			var button = $(this);
 			var sendButton = $('#send-review-reminders').prop('disabled', true);
@@ -544,19 +577,15 @@
 		$('#review-reminder-form').on('submit', function () {
 			$('#send-review-reminders').prop('disabled', true).text('Sending…');
 		});
-		$(document).on('click', '.bulk-owner-picker .owner-picker-option', function () {
-			var option = $(this);
-			$('#bulk_owner_id').val(option.attr('data-owner-id')).attr('data-owner-selected', 'true');
-			$('#bulk-owner-selected').text(option.text());
-			option.addClass('active').siblings('.owner-picker-option').removeClass('active');
-		});
 		$('#bulk-action-form').on('submit', function (event) {
 			if (!$('#selected-document-inputs input').length) {
 				event.preventDefault();
 				alert('Select at least one SOP/WI document.');
-			} else if (selectedAction === 'owner' && $('#bulk_owner_id').attr('data-owner-selected') !== 'true') {
+				return;
+			}
+			if ($('#bulk-owner-options').length && !$('#bulk-owner-options input[name="owner_ids[]"]:checked').length
+				&& !window.confirm('Tidak ada owner yang dipilih. Hapus semua owner dari '+$('#selected-document-inputs input').length+' dokumen?')) {
 				event.preventDefault();
-				alert('Select a document owner.');
 			}
 		});
 		$(document).on('click', '.document-review-trigger', function () {

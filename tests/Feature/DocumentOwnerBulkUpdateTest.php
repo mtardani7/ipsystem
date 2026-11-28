@@ -876,6 +876,149 @@ class DocumentOwnerBulkUpdateTest extends TestCase
         $this->assertNull(session('document_review_request_context'));
     }
 
+    public function test_multiple_document_owners_submit_individual_reviews_and_any_nok_is_final()
+    {
+        $this->createMultiOwnerTables();
+        $document = ['DOCID' => 'WI-MULTI-OWNER', 'DOCREV' => '01', 'CATID' => 'WI'];
+        $this->insertDocuments([$document]);
+        DB::connection('mysql3')->table('masterlist')->where('DOCID', $document['DOCID'])->update([
+            'OWNER_ID' => 2, 'REVISION_DATE' => '2020-01-10', 'REVIEWED' => null, 'REVIEWED_AT' => null,
+        ]);
+        foreach ([2, 5] as $ownerId) {
+            DB::connection('mysql3')->table('document_owner_assignments')->insert([
+                'DOCID' => $document['DOCID'], 'DOCREV' => $document['DOCREV'], 'OWNER_ID' => $ownerId,
+                'created_at' => '2026-01-01 00:00:00', 'updated_at' => '2026-01-01 00:00:00',
+            ]);
+        }
+
+        $this->loginAs(2);
+        $first = $this->postReview([
+            'document_id' => $document['DOCID'], 'document_revision' => $document['DOCREV'],
+            'review_status' => 'OK', 'review_note' => 'Looks good.',
+        ]);
+        $this->assertEquals('PENDING', json_decode($first->getContent(), true)['final_status']);
+        $this->assertEquals('PENDING', DB::connection('mysql3')->table('masterlist')->where('DOCID', $document['DOCID'])->value('REVIEWED'));
+        $this->assertEquals(1, DB::connection('mysql3')->table('document_owner_reviews')->count());
+
+        $this->loginAs(5);
+        $page = $this->get('/document-owner');
+        $this->assertContains('PENDING (1/2)', $page->getContent());
+        $second = $this->postReview([
+            'document_id' => $document['DOCID'], 'document_revision' => $document['DOCREV'],
+            'review_status' => 'NOK', 'review_note' => 'Needs revision.',
+        ]);
+        $this->assertEquals('NOK', json_decode($second->getContent(), true)['final_status']);
+        $row = DB::connection('mysql3')->table('masterlist')->where('DOCID', $document['DOCID'])->first();
+        $this->assertEquals('NOK', $row->REVIEWED);
+        $this->assertEquals(5, $row->REVIEWED_BY);
+        $this->assertContains('Needs revision.', $row->REVIEW_NOTE);
+        $this->assertEquals(2, DB::connection('mysql3')->table('document_owner_reviews')->count());
+    }
+
+    public function test_all_assigned_owners_must_submit_ok_before_final_result_is_ok()
+    {
+        $this->createMultiOwnerTables();
+        $document = ['DOCID' => 'WI-MULTI-OK', 'DOCREV' => '01', 'CATID' => 'WI'];
+        $this->insertDocuments([$document]);
+        DB::connection('mysql3')->table('masterlist')->where('DOCID', $document['DOCID'])->update([
+            'OWNER_ID' => 2, 'REVISION_DATE' => '2020-01-10', 'REVIEWED' => null, 'REVIEWED_AT' => null,
+        ]);
+        foreach ([2, 5] as $ownerId) {
+            DB::connection('mysql3')->table('document_owner_assignments')->insert([
+                'DOCID' => $document['DOCID'], 'DOCREV' => $document['DOCREV'], 'OWNER_ID' => $ownerId,
+            ]);
+        }
+
+        $this->loginAs(2);
+        $this->assertEquals('PENDING', json_decode($this->postReview([
+            'document_id' => $document['DOCID'], 'document_revision' => $document['DOCREV'],
+            'review_status' => 'OK', 'review_note' => '',
+        ])->getContent(), true)['final_status']);
+        $this->assertEquals('PENDING', DB::connection('mysql3')->table('masterlist')->where('DOCID', $document['DOCID'])->value('REVIEWED'));
+
+        $this->loginAs(5);
+        $this->assertEquals('OK', json_decode($this->postReview([
+            'document_id' => $document['DOCID'], 'document_revision' => $document['DOCREV'],
+            'review_status' => 'OK', 'review_note' => '',
+        ])->getContent(), true)['final_status']);
+        $this->assertEquals('OK', DB::connection('mysql3')->table('masterlist')->where('DOCID', $document['DOCID'])->value('REVIEWED'));
+    }
+
+    public function test_qms_can_assign_multiple_owners_to_one_document()
+    {
+        $this->createMultiOwnerTables();
+        $document = ['DOCID' => 'WI-ASSIGN-MULTI', 'DOCREV' => '01', 'CATID' => 'WI'];
+        $this->insertDocuments([$document]);
+        $this->loginAs(1);
+        $this->postSingleOwner([
+            'document_id' => $document['DOCID'], 'document_revision' => $document['DOCREV'],
+            'owner_ids' => ['2', '5'],
+        ])->assertSessionHas('success', 'Document owner updated successfully.');
+
+        $ownerRows = DB::connection('mysql3')->table('document_owner_assignments')
+            ->where('DOCID', $document['DOCID'])->orderBy('OWNER_ID')->get(['OWNER_ID']);
+        $ownerIds = [];
+        foreach ($ownerRows as $ownerRow) $ownerIds[] = (int) $ownerRow->OWNER_ID;
+        $this->assertEquals([2, 5], $ownerIds);
+        $this->assertEquals(2, DB::connection('mysql3')->table('masterlist')->where('DOCID', $document['DOCID'])->value('OWNER_ID'));
+    }
+
+    public function test_reminder_is_sent_to_each_assigned_owner_and_tracked_separately()
+    {
+        $this->createMultiOwnerTables();
+        $document = ['DOCID' => 'WI-MULTI-REMINDER', 'DOCREV' => '01', 'CATID' => 'WI'];
+        $this->insertDocuments([$document]);
+        DB::connection('mysql3')->table('masterlist')->where('DOCID', $document['DOCID'])->update([
+            'OWNER_ID' => 2, 'REVISION_DATE' => '2020-01-10', 'REVIEWED_AT' => null,
+        ]);
+        foreach ([2, 5] as $ownerId) {
+            DB::connection('mysql3')->table('document_owner_assignments')->insert([
+                'DOCID' => $document['DOCID'], 'DOCREV' => $document['DOCREV'], 'OWNER_ID' => $ownerId,
+            ]);
+        }
+        Mail::fake();
+
+        $service = app(DocumentReviewReminderService::class);
+        $preview = $service->preview();
+        $this->assertEquals(2, $preview['owners']);
+        $this->assertEquals(1, $preview['documents']);
+        $result = $service->send();
+        $this->assertEquals(2, $result['emails_sent']);
+        $this->assertCount(2, Mail::sent(DocumentReviewReminder::class));
+        $this->assertEquals(2, DB::connection('mysql3')->table('document_review_reminder_owner_tracking')
+            ->where('DOCID', $document['DOCID'])->whereNotNull('REMINDER_CYCLE')->count());
+    }
+
+    private function createMultiOwnerTables()
+    {
+        Schema::connection('mysql3')->create('document_owner_assignments', function ($table) {
+            $table->string('DOCID', 50);
+            $table->string('DOCREV', 50);
+            $table->integer('OWNER_ID');
+            $table->dateTime('created_at')->nullable();
+            $table->dateTime('updated_at')->nullable();
+            $table->unique(['DOCID', 'DOCREV', 'OWNER_ID']);
+        });
+        Schema::connection('mysql3')->create('document_owner_reviews', function ($table) {
+            $table->increments('id');
+            $table->string('DOCID', 50);
+            $table->string('DOCREV', 50);
+            $table->integer('OWNER_ID');
+            $table->string('CYCLE_KEY', 64);
+            $table->string('REVIEWED', 20);
+            $table->dateTime('REVIEWED_AT');
+            $table->text('REVIEW_NOTE')->nullable();
+            $table->unique(['DOCID', 'DOCREV', 'OWNER_ID', 'CYCLE_KEY']);
+        });
+        Schema::connection('mysql3')->create('document_review_reminder_owner_tracking', function ($table) {
+            $table->string('DOCID', 50);
+            $table->string('DOCREV', 50);
+            $table->integer('OWNER_ID');
+            $table->string('REMINDER_CYCLE', 64)->nullable();
+            $table->primary(['DOCID', 'DOCREV', 'OWNER_ID']);
+        });
+    }
+
     public function test_non_owner_cannot_submit_review_even_if_superuser()
     {
         $document = ['DOCID' => 'WI-REV-OWNER', 'DOCREV' => '01', 'CATID' => 'WI'];

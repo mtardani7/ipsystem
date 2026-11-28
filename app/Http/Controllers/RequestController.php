@@ -47,8 +47,15 @@ class RequestController extends Controller
           ->whereIn('CATID', ['SOP', 'WI'])
           ->where('DOCSTATUS', 'Active')
           ->where('REVIEWED', 'NOK')
-          ->where('OWNER_ID', $reviewRequestContext['owner_id'])
           ->first();
+        if ($reviewedDocument && \Illuminate\Support\Facades\Schema::connection('mysql3')->hasTable('document_owner_assignments')) {
+          $reviewedDocument = DB::connection('mysql3')->table('document_owner_assignments')
+            ->where('DOCID', $reviewRequestContext['document_id'])
+            ->where('DOCREV', $reviewRequestContext['document_revision'])
+            ->where('OWNER_ID', $reviewRequestContext['owner_id'])->exists() ? $reviewedDocument : null;
+        } elseif ($reviewedDocument && (int) $reviewedDocument->OWNER_ID !== (int) $reviewRequestContext['owner_id']) {
+          $reviewedDocument = null;
+        }
         $requestOwner = User::find($reviewRequestContext['owner_id']);
         $ownerLevel = UserLevel::where('userid', $reviewRequestContext['owner_id'])->first();
         if (!$reviewedDocument || !$requestOwner || !$ownerLevel

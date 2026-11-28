@@ -125,6 +125,14 @@ class MasterListController extends Controller
     public function update(Request $request)
     {
         if ($request->input('review_action') === 'review') {
+            if (\Illuminate\Support\Facades\Schema::connection('mysql3')->hasTable('document_owner_assignments')
+                && \Illuminate\Support\Facades\Schema::connection('mysql3')->hasTable('document_owner_reviews')) {
+                $request->merge([
+                    'document_id' => $request->input('review_docid'),
+                    'document_revision' => $request->input('review_docrev'),
+                ]);
+                return app(DocumentOwnerController::class)->submitReview($request);
+            }
             return $this->submitAnnualReview($request);
         }
         if ($request->input('owner_action') === 'bulk') {
@@ -198,6 +206,12 @@ class MasterListController extends Controller
                 ->where('DOCID', $param_docid)
                 ->where('DOCREV', $param_docrev)
                 ->update($update);
+
+            $replaceOwners = array_key_exists('owner_id', $request->all()) || array_key_exists('OWNER_ID', $request->all());
+            $this->syncOwnerAssignmentsAfterEdit(
+                $param_docid, $param_docrev, $request->input('doc_id'), $docrev,
+                $ownerId, $replaceOwners || !$this->isOwnerCategory($request->input('cat_id'))
+            );
 
             return redirect('/input_list');
         } catch (\Exception $e) {
@@ -344,6 +358,11 @@ class MasterListController extends Controller
                         ->where('DOCREV', $documentKey['DOCREV'])
                         ->whereIn('CATID', ['SOP', 'WI'])
                         ->update(['OWNER_ID' => $documentKey['OWNER_ID']]);
+                    $this->syncOwnerAssignmentsAfterEdit(
+                        $documentKey['DOCID'], $documentKey['DOCREV'],
+                        $documentKey['DOCID'], $documentKey['DOCREV'],
+                        $documentKey['OWNER_ID'], true
+                    );
                 }
             });
 
@@ -410,6 +429,33 @@ class MasterListController extends Controller
 
 		return $this->validatedOwnerId($request->input('owner_id', $request->input('OWNER_ID')));
 	}
+
+    private function syncOwnerAssignmentsAfterEdit($oldDocId, $oldDocRev, $newDocId, $newDocRev, $ownerId, $replace)
+    {
+        if (!\Illuminate\Support\Facades\Schema::connection('mysql3')->hasTable('document_owner_assignments')) {
+            return;
+        }
+        $sameIdentity = (string) $oldDocId === (string) $newDocId && (string) $oldDocRev === (string) $newDocRev;
+        $existingOwnerRows = DB::connection('mysql3')->table('document_owner_assignments')
+            ->where('DOCID', $oldDocId)->where('DOCREV', $oldDocRev)->get(['OWNER_ID']);
+        $existingOwners = [];
+        foreach ($existingOwnerRows as $existingOwnerRow) $existingOwners[] = (int) $existingOwnerRow->OWNER_ID;
+        $ownerIds = $replace ? ($ownerId === null ? [] : [(int) $ownerId]) : array_map('intval', $existingOwners);
+        if ($sameIdentity && !$replace) return;
+
+        DB::connection('mysql3')->table('document_owner_assignments')
+            ->where('DOCID', $newDocId)->where('DOCREV', $newDocRev)->delete();
+        foreach (array_unique($ownerIds) as $assignedOwnerId) {
+            DB::connection('mysql3')->table('document_owner_assignments')->insert([
+                'DOCID' => $newDocId, 'DOCREV' => $newDocRev, 'OWNER_ID' => $assignedOwnerId,
+                'created_at' => date('Y-m-d H:i:s'), 'updated_at' => date('Y-m-d H:i:s'),
+            ]);
+        }
+        if (!$sameIdentity) {
+            DB::connection('mysql3')->table('document_owner_assignments')
+                ->where('DOCID', $oldDocId)->where('DOCREV', $oldDocRev)->delete();
+        }
+    }
 
 	private function validatedOwnerId($ownerId)
 	{

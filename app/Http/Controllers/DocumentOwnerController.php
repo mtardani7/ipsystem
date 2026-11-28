@@ -29,11 +29,15 @@ class DocumentOwnerController extends Controller
                 $missingColumns[] = $column;
             }
         }
-        $reminderTrackingAvailable = Schema::connection('mysql3')->hasTable('document_review_reminder_tracking');
+        $multiOwnerAvailable = Schema::connection('mysql3')->hasTable('document_owner_assignments')
+            && Schema::connection('mysql3')->hasTable('document_owner_reviews');
+        $reminderTrackingAvailable = $multiOwnerAvailable
+            ? Schema::connection('mysql3')->hasTable('document_review_reminder_owner_tracking')
+            : Schema::connection('mysql3')->hasTable('document_review_reminder_tracking');
 
         $canManageOwner = $this->canManageOwner();
         if ($missingColumns) {
-            return view('master.document_owner', compact('missingColumns', 'canManageOwner', 'reminderTrackingAvailable'));
+            return view('master.document_owner', compact('missingColumns', 'canManageOwner', 'reminderTrackingAvailable', 'multiOwnerAvailable'));
         }
 
         $currentUserId = Auth::user()->id;
@@ -61,9 +65,9 @@ class DocumentOwnerController extends Controller
 
         $documentScope = Masterlist::whereIn('CATID', ['SOP', 'WI']);
         if (!$canManageOwner) {
-            $documentScope->where('OWNER_ID', $currentUserId);
+            $this->whereAssignedOwner($documentScope, $currentUserId, $multiOwnerAvailable);
         } elseif ($myDocuments) {
-            $documentScope->where('OWNER_ID', $currentUserId);
+            $this->whereAssignedOwner($documentScope, $currentUserId, $multiOwnerAvailable);
         }
 
         $query = (clone $documentScope)->with('owner');
@@ -77,9 +81,13 @@ class DocumentOwnerController extends Controller
             $query->where('DOCSTATUS', $documentStatus === 'ACTIVE' ? 'Active' : 'Obsolete');
         }
         if ($owner === 'unassigned') {
-            $query->whereNull('OWNER_ID');
+            if ($multiOwnerAvailable) {
+                $query->whereRaw('NOT '.$this->assignmentExistsExpression());
+            } else {
+                $query->whereNull('OWNER_ID');
+            }
         } elseif ($owner !== '' && ctype_digit($owner)) {
-            $query->where('OWNER_ID', (int) $owner);
+            $this->whereAssignedOwner($query, (int) $owner, $multiOwnerAvailable);
         }
         if ($search !== '') {
             $query->where(function ($searchQuery) use ($search) {
@@ -92,11 +100,19 @@ class DocumentOwnerController extends Controller
         $activeQuery = clone $summaryQuery;
         $activeQuery->where('DOCSTATUS', 'Active');
         $reviewDueQuery = clone $activeQuery;
-        $reviewDueQuery->whereNotNull('OWNER_ID')
+        $reviewDueQuery->where(function ($assigned) use ($multiOwnerAvailable) {
+            if ($multiOwnerAvailable) {
+                $assigned->whereRaw($this->assignmentExistsExpression());
+            } else {
+                $assigned->whereNotNull('OWNER_ID');
+            }
+        })
             ->whereRaw($this->annualReviewDueExpression());
         $summary = [
             'active' => (clone $activeQuery)->count(),
-            'without_owner' => (clone $activeQuery)->whereNull('OWNER_ID')->count(),
+            'without_owner' => $multiOwnerAvailable
+                ? (clone $activeQuery)->whereRaw('NOT '.$this->assignmentExistsExpression())->count()
+                : (clone $activeQuery)->whereNull('OWNER_ID')->count(),
             'review_needed' => (clone $reviewDueQuery)->count(),
             'review_completed' => (clone $summaryQuery)->whereIn('REVIEWED', ['OK', 'NOK'])
                 ->whereRaw(DocumentReviewCycle::reviewedForCurrentRevisionExpression(DB::connection('mysql3')->getDriverName()))->count(),
@@ -104,7 +120,11 @@ class DocumentOwnerController extends Controller
 
         $documentsQuery = clone $query;
         if ($status === 'NOT_ASSIGNED') {
-            $documentsQuery->whereNull('OWNER_ID');
+            if ($multiOwnerAvailable) {
+                $documentsQuery->whereRaw('NOT '.$this->assignmentExistsExpression());
+            } else {
+                $documentsQuery->whereNull('OWNER_ID');
+            }
         } elseif ($status === 'NOT_SET') {
             $documentsQuery->whereRaw('('.DocumentReviewCycle::revisionDateExpression(DB::connection('mysql3')->getDriverName()).') IS NULL')
                 ->whereNull('REVIEWED_AT');
@@ -117,19 +137,33 @@ class DocumentOwnerController extends Controller
                 ->whereRaw('('.$this->nextReviewDateExpression().') > '.($this->isSqlite() ? "DATE('now')" : 'CURDATE()'));
         } elseif ($status === 'NEEDS_REVIEW') {
             $documentsQuery->where('DOCSTATUS', 'Active')
-                ->whereNotNull('OWNER_ID')
+                ->where(function ($assigned) use ($multiOwnerAvailable) {
+                    if ($multiOwnerAvailable) {
+                        $assigned->whereRaw($this->assignmentExistsExpression());
+                    } else {
+                        $assigned->whereNotNull('OWNER_ID');
+                    }
+                })
                 ->whereRaw($this->annualReviewDueExpression());
         }
         if ($needReview) {
             $documentsQuery->where('DOCSTATUS', 'Active')
-                ->whereNotNull('OWNER_ID')
+                ->where(function ($assigned) use ($multiOwnerAvailable) {
+                    if ($multiOwnerAvailable) {
+                        $assigned->whereRaw($this->assignmentExistsExpression());
+                    } else {
+                        $assigned->whereNotNull('OWNER_ID');
+                    }
+                })
                 ->whereRaw($this->annualReviewDueExpression());
         }
 
         $documents = $documentsQuery
             ->select('masterlist.*')
             ->selectRaw(
-                'CASE WHEN DOCSTATUS = ? AND OWNER_ID IS NOT NULL AND '.$this->annualReviewDueExpression().' THEN 1 ELSE 0 END AS ANNUAL_REVIEW_DUE',
+                'CASE WHEN DOCSTATUS = ? AND '.($multiOwnerAvailable
+                    ? 'EXISTS (SELECT 1 FROM document_owner_assignments doa WHERE doa.DOCID = masterlist.DOCID AND doa.DOCREV = masterlist.DOCREV)'
+                    : 'OWNER_ID IS NOT NULL').' AND '.$this->annualReviewDueExpression().' THEN 1 ELSE 0 END AS ANNUAL_REVIEW_DUE',
                 ['Active']
             )
             ->selectRaw($this->nextReviewDateExpression().' AS NEXT_REVIEW_DATE')
@@ -138,6 +172,8 @@ class DocumentOwnerController extends Controller
             ->orderBy('DIVID')->orderBy('CATID')->orderBy('DOCID')->orderBy('DOCREV')
             ->paginate(25, ['*'], 'documents_page')
             ->appends($request->query());
+
+        $this->attachOwnerReviewData($documents, $multiOwnerAvailable);
 
         if ($canManageOwner) {
             $ownerOptions = $ownerUsers;
@@ -149,7 +185,7 @@ class DocumentOwnerController extends Controller
         return view('master.document_owner', compact(
             'missingColumns', 'canManageOwner', 'currentUserId', 'divisions', 'ownerUsers', 'ownerOptions',
             'category', 'division', 'owner', 'status', 'documentStatus', 'needReview', 'search', 'summary', 'documents',
-            'myDocuments', 'hasActiveFilters', 'reminderTrackingAvailable'
+            'myDocuments', 'hasActiveFilters', 'reminderTrackingAvailable', 'multiOwnerAvailable'
         ));
     }
 
@@ -179,8 +215,134 @@ class DocumentOwnerController extends Controller
 
     private function requireReminderTracking()
     {
-        if (!Schema::connection('mysql3')->hasTable('document_review_reminder_tracking')) {
+        $multiOwnerAvailable = Schema::connection('mysql3')->hasTable('document_owner_assignments')
+            && Schema::connection('mysql3')->hasTable('document_owner_reviews');
+        $trackingTable = $multiOwnerAvailable
+            ? 'document_review_reminder_owner_tracking'
+            : 'document_review_reminder_tracking';
+        if (!Schema::connection('mysql3')->hasTable($trackingTable)) {
             abort(503, 'Annual review reminder tracking is unavailable until its additive migration has been applied.');
+        }
+    }
+
+    private function whereAssignedOwner($query, $ownerId, $multiOwnerAvailable)
+    {
+        if ($multiOwnerAvailable) {
+            $query->whereRaw($this->assignmentExistsExpression('doa.OWNER_ID = ?'), [$ownerId]);
+        } else {
+            $query->where('OWNER_ID', $ownerId);
+        }
+        return $query;
+    }
+
+    private function assignmentExistsExpression($extraCondition = null)
+    {
+        $condition = 'doa.DOCID = masterlist.DOCID AND doa.DOCREV = masterlist.DOCREV';
+        if ($extraCondition) {
+            $condition .= ' AND '.$extraCondition;
+        }
+
+        return 'EXISTS (SELECT 1 FROM document_owner_assignments doa WHERE '.$condition.')';
+    }
+
+    private function attachOwnerReviewData($documents, $multiOwnerAvailable)
+    {
+        $ownerRows = [];
+        $reviewRows = [];
+        if ($multiOwnerAvailable && $documents->count()) {
+            $ids = $documents->pluck('DOCID')->unique()->all();
+            $identities = [];
+            foreach ($documents as $document) {
+                $identities[$document->DOCID."\0".$document->DOCREV] = true;
+            }
+            $assignments = DB::connection('mysql3')->table('document_owner_assignments as doa')
+                ->leftJoin('users', 'users.id', '=', 'doa.OWNER_ID')
+                ->whereIn('doa.DOCID', $ids)->orderBy('users.username')->get([
+                    'doa.DOCID', 'doa.DOCREV', 'doa.OWNER_ID', 'users.name', 'users.username',
+                ]);
+            foreach ($assignments as $assignment) {
+                $key = $assignment->DOCID."\0".$assignment->DOCREV;
+                if (isset($identities[$key])) {
+                    $ownerRows[$key][] = $assignment;
+                }
+            }
+            $reviews = DB::connection('mysql3')->table('document_owner_reviews')
+                ->whereIn('DOCID', $ids)->get();
+            foreach ($reviews as $review) {
+                $key = $review->DOCID."\0".$review->DOCREV;
+                if (isset($identities[$key])) {
+                    $reviewRows[$key][] = $review;
+                }
+            }
+        }
+
+        foreach ($documents as $document) {
+            $key = $document->DOCID."\0".$document->DOCREV;
+            $owners = isset($ownerRows[$key]) ? $ownerRows[$key] : [];
+            if (!$multiOwnerAvailable && $document->OWNER_ID !== null) {
+                $legacyOwner = $document->owner;
+                $owners = [$legacyOwner ?: (object) [
+                    'OWNER_ID' => $document->OWNER_ID, 'name' => 'User '.$document->OWNER_ID,
+                    'username' => '',
+                ]];
+            }
+            $cycleKey = DocumentReviewCycle::cycleKey($document->REVISION_DATE, $document->REVIEWED_AT, $document->DOCREV);
+            if (!$document->ANNUAL_REVIEW_DUE && $document->REVIEWED_FOR_CURRENT_REVISION
+                && $document->REVIEWED_BY && $document->REVIEWED_AT) {
+                $latestFinalReviewAt = null;
+                foreach (isset($reviewRows[$key]) ? $reviewRows[$key] : [] as $finalReview) {
+                    if ((int) $finalReview->OWNER_ID === (int) $document->REVIEWED_BY
+                        && strtotime($finalReview->REVIEWED_AT) <= strtotime($document->REVIEWED_AT)
+                        && ($latestFinalReviewAt === null || strtotime($finalReview->REVIEWED_AT) > $latestFinalReviewAt)) {
+                        $cycleKey = $finalReview->CYCLE_KEY;
+                        $latestFinalReviewAt = strtotime($finalReview->REVIEWED_AT);
+                    }
+                }
+            }
+            $responses = [];
+            foreach (isset($reviewRows[$key]) ? $reviewRows[$key] : [] as $review) {
+                if ($cycleKey !== null && $review->CYCLE_KEY === $cycleKey) {
+                    $responses[(int) $review->OWNER_ID] = $review;
+                }
+            }
+            $assignedIds = [];
+            $names = [];
+            foreach ($owners as $ownerRow) {
+                $ownerId = isset($ownerRow->OWNER_ID) ? (int) $ownerRow->OWNER_ID : (int) $ownerRow->id;
+                $assignedIds[] = $ownerId;
+                $names[] = trim((string) (isset($ownerRow->name) ? $ownerRow->name : ''))
+                    ?: (isset($ownerRow->username) ? $ownerRow->username : 'User '.$ownerId);
+            }
+            if (!count($responses) && $document->REVIEWED_FOR_CURRENT_REVISION && $document->REVIEWED_AT
+                && in_array($document->REVIEWED, ['OK', 'NOK'], true)) {
+                foreach ($assignedIds as $assignedOwnerId) {
+                    if ($document->REVIEWED === 'OK' || $assignedOwnerId === (int) $document->REVIEWED_BY) {
+                        $responses[$assignedOwnerId] = (object) [
+                            'OWNER_ID' => $assignedOwnerId,
+                            'REVIEWED' => $document->REVIEWED,
+                            'REVIEWED_AT' => $document->REVIEWED_AT,
+                            'REVIEW_NOTE' => $document->REVIEW_NOTE,
+                        ];
+                    }
+                }
+            }
+            $document->ASSIGNED_OWNER_IDS = $assignedIds;
+            $document->ASSIGNED_OWNER_NAMES = $names;
+            $document->OWNER_RESPONSES = $responses;
+            $document->MY_REVIEW = isset($responses[(int) Auth::user()->id]) ? $responses[(int) Auth::user()->id] : null;
+            $document->REVIEW_PROGRESS = count($responses).'/'.count($assignedIds);
+            if ($document->REVIEWED === 'NOK' && $document->REVIEWED_AT && $document->REVIEWED_FOR_CURRENT_REVISION) {
+                $document->FINAL_REVIEW_STATUS = 'NOK';
+            } elseif ($document->ANNUAL_REVIEW_DUE && count($responses) > 0) {
+                $document->FINAL_REVIEW_STATUS = count($responses) >= count($assignedIds) ? 'OK' : 'PENDING';
+            } elseif (($document->REVIEWED === 'OK' || $document->REVIEWED === 'NOK')
+                && $document->REVIEWED_FOR_CURRENT_REVISION) {
+                $document->FINAL_REVIEW_STATUS = $document->REVIEWED;
+            } elseif ($document->ANNUAL_REVIEW_DUE) {
+                $document->FINAL_REVIEW_STATUS = 'NEEDS REVIEW';
+            } else {
+                $document->FINAL_REVIEW_STATUS = 'NOT DUE';
+            }
         }
     }
 
@@ -196,8 +358,8 @@ class DocumentOwnerController extends Controller
 
             if ($action === 'owner') {
                 $this->validateOwnerDocumentSelection($documents);
-                $ownerId = $this->validatedNullableOwnerId($request->input('owner_id'));
-                $this->updateOwnerDocuments($documents, $ownerId);
+                $ownerIds = $this->validatedOwnerIds($request->input('owner_ids', $request->input('owner_id')));
+                $this->updateOwnerDocuments($documents, $ownerIds);
                 return redirect()->back()->with('success', count($documents).' documents updated successfully.');
             }
 
@@ -229,16 +391,19 @@ class DocumentOwnerController extends Controller
                     $request->input('document_revision'),
                 ])),
             ]);
-            $ownerId = $this->validatedNullableOwnerId($request->input('owner_id'));
+            $ownerIds = $this->validatedOwnerIds($request->input('owner_ids', $request->input('owner_id')));
             $this->validateOwnerDocumentSelection($documents);
-            $this->updateOwnerDocuments($documents, $ownerId);
+            $this->updateOwnerDocuments($documents, $ownerIds);
 
             if ($request->expectsJson()) {
-                $owner = $ownerId === null ? null : User::find($ownerId);
+                $owners = count($ownerIds) ? User::whereIn('id', $ownerIds)->get(['id', 'username', 'name']) : collect();
+                $firstOwner = $owners->first();
                 return response()->json([
                     'message' => 'Owner updated successfully.',
-                    'owner_id' => $ownerId,
-                    'owner_name' => $owner ? ($owner->name ?: $owner->username) : null,
+                    'owner_ids' => $ownerIds,
+                    'owner_names' => $owners->map(function ($owner) { return $owner->name ?: $owner->username; })->values(),
+                    'owner_id' => count($ownerIds) ? $ownerIds[0] : null,
+                    'owner_name' => $firstOwner ? ($firstOwner->name ?: $firstOwner->username) : null,
                 ]);
             }
             return redirect()->back()->with('success', 'Document owner updated successfully.');
@@ -281,7 +446,9 @@ class DocumentOwnerController extends Controller
         if (!in_array($document->CATID, ['SOP', 'WI'], true) || $document->DOCSTATUS !== 'Active') {
             abort(403, 'Only active SOP/WI documents can be reviewed.');
         }
-        if ($document->OWNER_ID === null || (int) $document->OWNER_ID !== (int) Auth::user()->id) {
+        $multiOwnerAvailable = Schema::connection('mysql3')->hasTable('document_owner_assignments')
+            && Schema::connection('mysql3')->hasTable('document_owner_reviews');
+        if (!$this->isAssignedOwner($document, Auth::user()->id, $multiOwnerAvailable)) {
             abort(403, 'Only the assigned Document Owner may review this document.');
         }
         try {
@@ -290,6 +457,10 @@ class DocumentOwnerController extends Controller
             }
         } catch (\Exception $e) {
             return response()->json(['message' => 'The document review cycle contains an invalid date.'], 422);
+        }
+
+        if ($multiOwnerAvailable) {
+            return $this->submitMultiOwnerReview($document, $reviewStatus, trim($reviewNote));
         }
 
         $reviewUpdate = DB::connection('mysql3')->table('masterlist')
@@ -336,6 +507,102 @@ class DocumentOwnerController extends Controller
         return response()->json($response);
     }
 
+    private function submitMultiOwnerReview($document, $reviewStatus, $reviewNote)
+    {
+        $ownerId = (int) Auth::user()->id;
+        $finalStatus = null;
+        $cycleKey = null;
+        DB::connection('mysql3')->transaction(function () use ($document, $ownerId, $reviewStatus, $reviewNote, &$finalStatus, &$cycleKey) {
+            $current = Masterlist::where('DOCID', $document->DOCID)->where('DOCREV', $document->DOCREV)
+                ->whereIn('CATID', ['SOP', 'WI'])->where('DOCSTATUS', 'Active')->lockForUpdate()->first();
+            if (!$current || !$this->isAssignedOwner($current, $ownerId, true)
+                || !DocumentReviewCycle::isDue($current->REVISION_DATE, $current->REVIEWED_AT, null, $current->DOCREV)) {
+                abort(409, 'The document is no longer assigned to you or due for review. Reload and try again.');
+            }
+
+            $cycleKey = DocumentReviewCycle::cycleKey($current->REVISION_DATE, $current->REVIEWED_AT, $current->DOCREV);
+            $reviewTable = DB::connection('mysql3')->table('document_owner_reviews');
+            if ($reviewTable->where('DOCID', $current->DOCID)->where('DOCREV', $current->DOCREV)
+                ->where('OWNER_ID', $ownerId)->where('CYCLE_KEY', $cycleKey)->exists()) {
+                abort(422, 'You have already reviewed this document in the current review cycle.');
+            }
+
+            $reviewTable->insert([
+                'DOCID' => $current->DOCID, 'DOCREV' => $current->DOCREV,
+                'OWNER_ID' => $ownerId, 'CYCLE_KEY' => $cycleKey, 'REVIEWED' => $reviewStatus,
+                'REVIEWED_AT' => DB::raw('CURRENT_TIMESTAMP'),
+                'REVIEW_NOTE' => $reviewNote === '' ? null : $reviewNote,
+            ]);
+
+            $assignedOwnerRows = DB::connection('mysql3')->table('document_owner_assignments')
+                ->where('DOCID', $current->DOCID)->where('DOCREV', $current->DOCREV)->get(['OWNER_ID']);
+            $assignedOwnerIds = [];
+            foreach ($assignedOwnerRows as $assignedOwnerRow) $assignedOwnerIds[] = (int) $assignedOwnerRow->OWNER_ID;
+            $cycleReviews = DB::connection('mysql3')->table('document_owner_reviews')
+                ->where('DOCID', $current->DOCID)->where('DOCREV', $current->DOCREV)
+                ->where('CYCLE_KEY', $cycleKey)->whereIn('OWNER_ID', $assignedOwnerIds)->get();
+
+            $hasNok = false;
+            foreach ($cycleReviews as $cycleReview) {
+                if ($cycleReview->REVIEWED === 'NOK') {
+                    $hasNok = true;
+                    break;
+                }
+            }
+            $allOwnersResponded = count($assignedOwnerIds) > 0 && count($cycleReviews) >= count($assignedOwnerIds);
+            if ($hasNok || $allOwnersResponded) {
+                $finalStatus = $hasNok ? 'NOK' : 'OK';
+                $notes = [];
+                foreach ($cycleReviews as $cycleReview) {
+                    if ($cycleReview->REVIEW_NOTE) {
+                        $reviewer = User::find($cycleReview->OWNER_ID);
+                        $notes[] = ($reviewer ? ($reviewer->name ?: $reviewer->username) : 'Owner '.$cycleReview->OWNER_ID)
+                            .' ('.$cycleReview->REVIEWED.'): '.$cycleReview->REVIEW_NOTE;
+                    }
+                }
+                DB::connection('mysql3')->table('masterlist')->where('DOCID', $current->DOCID)
+                    ->where('DOCREV', $current->DOCREV)->update([
+                        'REVIEWED' => $finalStatus,
+                        'REVIEWED_BY' => $ownerId,
+                        'REVIEWED_AT' => DB::raw('CURRENT_TIMESTAMP'),
+                        'REVIEW_NOTE' => count($notes) ? implode("\n", $notes) : null,
+                    ]);
+            } else {
+                DB::connection('mysql3')->table('masterlist')->where('DOCID', $current->DOCID)
+                    ->where('DOCREV', $current->DOCREV)->update(['REVIEWED' => 'PENDING']);
+            }
+        });
+
+        if ($finalStatus === 'NOK') {
+            session()->put('document_review_request_context', [
+                'document_id' => $document->DOCID,
+                'document_revision' => $document->DOCREV,
+                'owner_id' => $ownerId,
+            ]);
+            session()->flash('document_review_notice', 'Review result is NOK. Please create the existing request form for this document.');
+            return response()->json([
+                'message' => 'Your NOK review makes the document result NOK. Please create the follow-up request.',
+                'request_url' => route('create_req'),
+                'final_status' => 'NOK',
+            ]);
+        }
+        if ($finalStatus === 'OK') {
+            session()->forget('document_review_request_context');
+            return response()->json(['message' => 'All assigned owners reviewed OK. The final document result is OK.', 'final_status' => 'OK']);
+        }
+        return response()->json(['message' => 'Your review was saved. Waiting for the other assigned owners.', 'final_status' => 'PENDING']);
+    }
+
+    private function isAssignedOwner($document, $ownerId, $multiOwnerAvailable)
+    {
+        if ($multiOwnerAvailable) {
+            return DB::connection('mysql3')->table('document_owner_assignments')
+                ->where('DOCID', $document->DOCID)->where('DOCREV', $document->DOCREV)
+                ->where('OWNER_ID', $ownerId)->exists();
+        }
+        return $document->OWNER_ID !== null && (int) $document->OWNER_ID === (int) $ownerId;
+    }
+
     private function selectedDocuments($selectedIds)
     {
         if (!is_array($selectedIds) || count($selectedIds) === 0 || count($selectedIds) > 100) {
@@ -377,8 +644,25 @@ class DocumentOwnerController extends Controller
 
     private function updateOwnerDocuments(array $documents, $ownerId)
     {
-        // Validate first, then issue one UPDATE; MyISAM cannot roll back a transaction.
-        $this->selectedDocumentsQuery($documents)->update(['OWNER_ID' => $ownerId]);
+        if (!Schema::connection('mysql3')->hasTable('document_owner_assignments') && count($ownerId) > 1) {
+            throw new \InvalidArgumentException('Apply the multi-owner database migration before assigning multiple owners.');
+        }
+        $primaryOwner = count($ownerId) ? $ownerId[0] : null;
+        // Preserve OWNER_ID for older screens while the relation holds every owner.
+        $this->selectedDocumentsQuery($documents)->update(['OWNER_ID' => $primaryOwner]);
+        if (Schema::connection('mysql3')->hasTable('document_owner_assignments')) {
+            foreach ($documents as $document) {
+                DB::connection('mysql3')->table('document_owner_assignments')
+                    ->where('DOCID', $document['DOCID'])->where('DOCREV', $document['DOCREV'])->delete();
+                foreach ($ownerId as $assignedOwnerId) {
+                    DB::connection('mysql3')->table('document_owner_assignments')->insert([
+                        'DOCID' => $document['DOCID'], 'DOCREV' => $document['DOCREV'],
+                        'OWNER_ID' => $assignedOwnerId, 'created_at' => date('Y-m-d H:i:s'),
+                        'updated_at' => date('Y-m-d H:i:s'),
+                    ]);
+                }
+            }
+        }
     }
 
     private function selectedDocumentsQuery(array $documents)
@@ -406,12 +690,28 @@ class DocumentOwnerController extends Controller
         return (int) $ownerId;
     }
 
-    private function validatedNullableOwnerId($ownerId)
+    private function validatedOwnerIds($ownerIds)
     {
-        if ($ownerId === null || $ownerId === '') {
-            return null;
+        if (!is_array($ownerIds)) {
+            if ($ownerIds === null || $ownerIds === '') {
+                return [];
+            }
+            $ownerIds = [$ownerIds];
         }
-        return $this->validatedOwnerId($ownerId);
+        if (count($ownerIds) > 50) {
+            throw new \InvalidArgumentException('Select no more than 50 Document Owners per document.');
+        }
+        $validated = [];
+        foreach ($ownerIds as $ownerId) {
+            if ($ownerId === null || $ownerId === '') {
+                continue;
+            }
+            $validated[] = $this->validatedOwnerId($ownerId);
+        }
+        if (count(array_unique($validated)) !== count($validated)) {
+            throw new \InvalidArgumentException('A Document Owner was selected more than once.');
+        }
+        return $validated;
     }
 
     private function canManageOwner()
