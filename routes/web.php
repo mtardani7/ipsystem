@@ -113,7 +113,7 @@ Route::get('/history_req_view/{id}', 'ReqHistoryController@view');
 Route::get('/history_req_print/{id}', 'ReqHistoryController@prints');
 Route::get('/history_req_edit/{id}', 'ReqHistoryController@edit');
 Route::get('/history_req_verification/{id}', 'ReqHistoryController@verification');
-Route::delete('/history_req/{destroy}', 'ReqHistoryController@destroy')->middleware('admin')->name('req_delete');
+Route::delete('/history_req/{destroy}', 'ReqHistoryController@destroy')->middleware('auth')->name('req_delete');
 Route::post('/approve', 'ReqApprovalController@approve');
 Route::post('/reject', 'ReqApprovalController@reject');
 Route::post('/fill_reject', 'ReqApprovalController@fill_reject');

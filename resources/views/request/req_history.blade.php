@@ -58,7 +58,8 @@
         </span>
     </div>
 
-    <table class="table table-bordered" id='mt' width='100%' height="" data-toggle="dataTable" data-form="deleteForm">
+    @php $isRequestAdmin = in_array(Auth::user()->custom, ['admin', 'superuser'], true); @endphp
+    <table class="table table-bordered" id='mt' width='100%' height="" data-toggle="dataTable">
         <thead>
             <tr>
                 <th style="color:white;" bgcolor="#666666" width='70'>Req ID</th>
@@ -141,11 +142,11 @@
                                 <a href='{{ action('ReqHistoryController@edit', $req['id']) }}' class='btn btn-primary btn-xs'>edit</a>
                             @endif
                         </span>
-                        @if($req['status'] != 'uploaded')
+                        @if($req['status'] != 'uploaded' && ($isRequestAdmin || $req['status'] != 'approved'))
                             <span style="float:right;">
-                                {!! Form::open(['action' => ['ReqHistoryController@destroy', $req['id']], 'method' => 'POST', 'class' => 'form-delete']) !!}
+                                {!! Form::open(['action' => ['ReqHistoryController@destroy', $req['id']], 'method' => 'POST', 'class' => 'request-delete-form']) !!}
                                     {!! Form::hidden('_method', 'DELETE') !!}
-                                    {!! Form::submit('Delete', ['class' => 'btn btn-danger btn-xs delete', 'name' => 'delete_modal', 'onclick' => 'return confirmDelete(event)']) !!}
+                                    {!! Form::submit('Delete', ['class' => 'btn btn-danger btn-xs', 'name' => 'delete_modal']) !!}
                                 {!! Form::close() !!}
                             </span>
                         @endif
@@ -159,40 +160,12 @@
 </div>
 
 <script>
-    document.addEventListener('DOMContentLoaded', function() {
-        let formToDelete = null;
-        function confirmDelete(event) {
-            event.preventDefault();
-            formToDelete = event.target.closest('form');
-            $('#confirm').modal('show');
-            
-            return false;
-        }
-        document.getElementById('confirm-delete-btn').addEventListener('click', function() {
-            if (formToDelete) {
-                formToDelete.submit();
+    document.querySelectorAll('.request-delete-form').forEach(function(form) {
+        form.addEventListener('submit', function(event) {
+            if (!window.confirm('Are you sure you want to delete this request?')) {
+                event.preventDefault();
             }
-        });
-        const deleteButtons = document.querySelectorAll('.delete');
-        deleteButtons.forEach(button => {
-            button.addEventListener('click', confirmDelete);
         });
     });
-    function confirmDelete(event) {
-        event.preventDefault();
-        const formToDelete = event.target.closest('form');
-        if (typeof jQuery !== 'undefined' && jQuery.fn.modal) {
-            $('#confirm').modal('show');
-            $('#confirm-delete-btn').off('click').on('click', function() {
-                formToDelete.submit();
-            });
-        } else {
-            if (confirm('Are you sure you want to delete?')) {
-                formToDelete.submit();
-            }
-        }
-        
-        return false;
-    }
 </script>
 @endsection

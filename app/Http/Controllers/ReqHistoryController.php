@@ -190,26 +190,33 @@ class ReqHistoryController extends Controller
 
     public function destroy($id)
     {
-      $req = Req::find($id);
+      $req = Req::findOrFail($id);
+      $isAdmin = in_array(Auth::user()->custom, ['admin', 'superuser'], true);
+      $isOwner = $req->reqby === Auth::user()->username;
+      if (!$isAdmin && (!$isOwner || in_array($req->status, ['approved', 'uploaded'], true))) {
+        abort(403, 'You may only delete your own request before it is approved.');
+      }
+      if ($req->status === 'uploaded') {
+        abort(403, 'Uploaded requests cannot be deleted.');
+      }
+
+      if ($req->type == 'form_p4-no7') {
+        P4no7::where('request_id', $req->id)->delete();
+      } elseif ($req->type == 'form_p4-no8') {
+        P4no8::where('request_id', $req->id)->delete();
+      } elseif ($req->type == 'form_p4-no9') {
+        P4no9::where('request_id', $req->id)->delete();
+      } elseif ($req->type == 'form_it-01') {
+        FormIT01::where('request_id', $req->id)->delete();
+      } elseif ($req->type == 'form_change-folder') {
+        ChangeFolder::where('request_id', $req->id)->delete();
+      }
+      if (\Illuminate\Support\Facades\Schema::connection('mysql3')->hasTable('document_review_request_links')) {
+        DB::connection('mysql3')->table('document_review_request_links')->where('REQUEST_ID', $req->id)->delete();
+      }
+      $requestId = $req->id;
       $req->delete();
-      
-      if ($req->type == 'form_p4-no7'){
-      $data = P4no7::find($id);
-      $data->delete();
-      }
-      elseif ($req->type == 'form_p4-no8'){
-      $data = P4no8::find($id);
-      $data->delete();
-      }
-      elseif ($req->type == 'form_it-01'){
-      $data = FormIT01::find($id);
-      $data->delete();
-      }
-      elseif ($req->type == 'form_change-folder'){
-      $data = ChangeFolder::find($id);
-      $data->delete();
-      }
-      Session::put('success', 'Your Record <b>'.$req->id. '</b> Deleted Successfully.');
+      Session::put('success', 'Your Record <b>'.$requestId. '</b> Deleted Successfully.');
       return redirect('/history_req');
     }
     public function verification($id)
