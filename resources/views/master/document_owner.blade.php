@@ -153,7 +153,7 @@
 		<table class="table table-bordered table-hover document-table">
 			<thead><tr>
 				@if($canManageOwner)<th class="selection-column"><input type="checkbox" class="select-all-documents" aria-label="Select all current page"></th>@endif
-				<th>Doc ID</th><th>Description</th><th>Division</th><th>Category</th><th>Document Owners</th><th>Revision Date</th><th>Last Review Date</th><th>Next Review Date</th><th>Review Status</th><th>Review Notes</th><th>Action</th>
+				<th class="document-id">Doc ID</th><th class="document-description-cell">Description</th><th class="division-cell">Division</th><th class="category-cell">Category</th><th class="document-owners-cell">Document Owners</th><th class="review-date-cell">Last Review<br>Date</th><th class="review-date-cell">Next Review<br>Date</th><th class="review-status-cell">Review Status</th><th class="review-note">Review Notes</th><th class="document-action-cell">Action</th>
 			</tr></thead>
 			<tbody>
 				@forelse($documents as $document)
@@ -194,20 +194,20 @@
 				?>
 				<tr>
 					@if($canManageOwner)
-					<td><input type="checkbox" class="document-selection" value="{{ base64_encode(json_encode([$document->DOCID, $document->DOCREV])) }}"
+					<td class="selection-column"><input type="checkbox" class="document-selection" value="{{ base64_encode(json_encode([$document->DOCID, $document->DOCREV])) }}"
 						data-current-owner="{{ $assignedOwnerLabel }}" data-current-owner-ids="{{ implode(',', array_map('intval', $document->ASSIGNED_OWNER_IDS)) }}"></td>
 					@endif
 					<td class="document-id">{{ $document->DOCID }}<small>Rev {{ $document->DOCREV }}</small></td>
-					<td>{{ $document->DOCDESC }}</td>
-					<td>{{ $document->DIVID }}</td>
-					<td><span class="category-badge">{{ $document->CATID }}</span></td>
-					<td>
+					<td class="document-description-cell"><div class="document-description-content" title="{{ $document->DOCDESC }}">{{ $document->DOCDESC }}</div></td>
+					<td class="division-cell">{{ $document->DIVID }}</td>
+					<td class="category-cell"><span class="category-badge">{{ $document->CATID }}</span></td>
+					<td class="document-owners-cell">
 						@if($canManageOwner)
 							<div class="owner-summary">
 							@if(count($document->ASSIGNED_OWNER_NAMES))
 								@foreach($document->ASSIGNED_OWNER_NAMES as $ownerIndex => $ownerName)
 								<?php $ownerId = $document->ASSIGNED_OWNER_IDS[$ownerIndex]; $ownerResponse = isset($document->OWNER_RESPONSES[$ownerId]) ? $document->OWNER_RESPONSES[$ownerId] : null; ?>
-									<span class="owner-chip"><span>{{ $ownerName }}</span><small>{{ $ownerResponse ? $ownerResponse->REVIEWED : 'Waiting' }}</small></span>
+									<span class="owner-chip" title="{{ $ownerName }} — {{ $ownerResponse ? $ownerResponse->REVIEWED : 'Waiting' }}"><span>{{ $ownerName }}</span><small>{{ $ownerResponse ? $ownerResponse->REVIEWED : 'Waiting' }}</small></span>
 								@endforeach
 							@else
 								<span class="text-muted">Belum ditugaskan</span>
@@ -221,12 +221,28 @@
 						{{ $assignedOwnerLabel }}
 						@endif
 					</td>
-					<td>{{ $document->EFFECTIVE_REVISION_DATE ? date('d-m-Y', strtotime($document->EFFECTIVE_REVISION_DATE)) : '—' }}</td>
-					<td>{{ $document->REVIEWED_AT ? date('d-m-Y', strtotime($document->REVIEWED_AT)) : '—' }}</td>
-					<td>{{ $document->NEXT_REVIEW_DATE ? date('d-m-Y', strtotime($document->NEXT_REVIEW_DATE)) : '—' }}</td>
-					<td><span class="label {{ $reviewClass }}">{{ $reviewLabel }}</span></td>
-					<td class="review-note">{{ $reviewNoteLabel ?: 'No review note' }}</td>
-					<td>
+					<td class="review-date-cell">{{ $document->REVIEWED_AT ? date('d-m-Y', strtotime($document->REVIEWED_AT)) : '—' }}</td>
+					<td class="review-date-cell">{{ $document->NEXT_REVIEW_DATE ? date('d-m-Y', strtotime($document->NEXT_REVIEW_DATE)) : '—' }}</td>
+					<td class="review-status-cell">
+						<span class="label {{ $reviewClass }}">{{ $reviewLabel }}</span>
+						@if(count($document->ASSIGNED_OWNER_NAMES))
+						<div class="review-owner-badges">
+							@foreach($document->ASSIGNED_OWNER_NAMES as $ownerIndex => $ownerName)
+							<?php
+								$reviewOwnerId = $document->ASSIGNED_OWNER_IDS[$ownerIndex];
+								$reviewOwnerResponse = isset($document->OWNER_RESPONSES[$reviewOwnerId]) ? $document->OWNER_RESPONSES[$reviewOwnerId] : null;
+								$reviewOwnerStatus = $reviewOwnerResponse ? strtoupper($reviewOwnerResponse->REVIEWED) : 'WAITING';
+								$reviewOwnerClass = $reviewOwnerStatus === 'OK' ? 'owner-status-ok' : ($reviewOwnerStatus === 'NOK' ? 'owner-status-nok' : 'owner-status-waiting');
+							?>
+							<span class="review-owner-badge {{ $reviewOwnerClass }}" title="{{ $ownerName }}: {{ $reviewOwnerStatus }}">
+								<span>{{ $ownerName }}</span><strong>{{ $reviewOwnerStatus }}</strong>
+							</span>
+							@endforeach
+						</div>
+						@endif
+					</td>
+					<td class="review-note"><div class="review-note-content" title="{{ $reviewNoteLabel ?: 'No review note' }}">{{ $reviewNoteLabel ?: 'No review note' }}</div></td>
+					<td class="document-action-cell">
 						<div class="document-actions">
 						@if($showReviewAction && $canReviewDocument)
 						<button type="button" class="btn btn-primary btn-xs document-review-trigger"
@@ -236,12 +252,36 @@
 							data-revision-date="{{ $document->EFFECTIVE_REVISION_DATE ? date('d-m-Y', strtotime($document->EFFECTIVE_REVISION_DATE)) : 'Not Set' }}"
 							data-next-review-date="{{ $document->NEXT_REVIEW_DATE ? date('d-m-Y', strtotime($document->NEXT_REVIEW_DATE)) : 'Not Set' }}"
 							data-owner-name="{{ $assignedOwnerLabel }}">Review</button>
-						@elseif($showReviewAction && $document->MY_REVIEW)
-						<button type="button" class="btn btn-default btn-xs document-review-disabled" disabled title="Your review has been recorded." aria-label="Review already submitted">Submitted</button>
+						@elseif($showReviewAction && $document->REVIEW_REQUEST_ID)
+							@if($document->REVIEW_REQUEST_SAVED)
+							<a href="{{ url('/history_req_view/'.$document->REVIEW_REQUEST_ID) }}" class="btn btn-info btn-xs">Request #{{ $document->REVIEW_REQUEST_ID }}</a>
+							@else
+							<button type="button" class="btn btn-default btn-xs" disabled>Request #{{ $document->REVIEW_REQUEST_ID }} · draft</button>
+							@endif
+						@elseif($showReviewAction && $document->REVIEW_REQUEST_CREATED_BY === (int) $currentUserId && $reviewStatus === 'NOK')
+							<form method="post" action="{{ route('document_owner.request') }}" class="document-request-form">
+								{{ csrf_field() }}
+								<input type="hidden" name="document_id" value="{{ $document->DOCID }}">
+								<input type="hidden" name="document_revision" value="{{ $document->DOCREV }}">
+								<button type="submit" class="btn btn-warning btn-xs">Lanjutkan</button>
+							</form>
+						@elseif($showReviewAction && $document->REVIEW_REQUEST_CREATED_BY)
+						<button type="button" class="btn btn-default btn-xs" disabled>Request sedang disiapkan</button>
 						@elseif($showReviewAction && $reviewStatus === 'NOK')
-						<button type="button" class="btn btn-default btn-xs document-review-disabled" disabled title="Final result is NOK." aria-label="Review completed with NOK">NOK</button>
+							@if($requestLinksAvailable)
+							<form method="post" action="{{ route('document_owner.request') }}" class="document-request-form">
+								{{ csrf_field() }}
+								<input type="hidden" name="document_id" value="{{ $document->DOCID }}">
+								<input type="hidden" name="document_revision" value="{{ $document->DOCREV }}">
+								<button type="submit" class="btn btn-warning btn-xs" title="Buat Request Revisi">Request Revisi</button>
+							</form>
+							@else
+							<button type="button" class="btn btn-default btn-xs" disabled title="Request-link migration belum diterapkan.">Buat Request Revisi</button>
+							@endif
+						@elseif($showReviewAction && $document->MY_REVIEW)
+						<button type="button" class="btn btn-default btn-xs document-review-disabled" disabled title="Review Anda sudah tersimpan." aria-label="Review sudah dikirim">Submitted</button>
 						@elseif($showReviewAction)
-						<button type="button" class="btn btn-default btn-xs document-review-disabled" disabled title="Annual review belum jatuh tempo." aria-label="Review belum jatuh tempo">Review</button>
+						<button type="button" class="btn btn-default btn-xs document-review-disabled" disabled title="Annual review belum jatuh tempo." aria-label="Review belum jatuh tempo">Belum jatuh tempo</button>
 						@endif
 						<form method="post" action="{{ route('viewdoc') }}" class="document-view-form">
 							{{ csrf_field() }}
@@ -254,7 +294,7 @@
 					</td>
 				</tr>
 				@empty
-				<tr><td colspan="{{ $canManageOwner ? 12 : 11 }}" class="empty-state">
+				<tr><td colspan="{{ $canManageOwner ? 11 : 10 }}" class="empty-state">
 					@if(!$canManageOwner)
 					<strong>Tidak ada dokumen untuk direview.</strong><br>
 					Belum ada SOP/WI yang ditugaskan kepada Anda sebagai Document Owner.
@@ -421,20 +461,41 @@
 	.bulk-toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:16px 0 10px; padding:12px 14px; border:1px solid #ccc; border-radius:3px; background:#f5f5f5; }
 	.bulk-actions { display:flex; align-items:center; gap:8px; }
 	.owner-summary { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:6px; }
-	.owner-chip { display:inline-flex; align-items:center; gap:6px; max-width:100%; padding:4px 7px; border:1px solid #d8dee5; border-radius:14px; background:#f7f9fb; color:#333; font-size:12px; }
-	.owner-chip > span { overflow-wrap:anywhere; }
+	.owner-chip { display:flex; align-items:center; justify-content:space-between; gap:6px; width:100%; max-width:205px; padding:4px 7px; border:1px solid #d8dee5; border-radius:14px; background:#f7f9fb; color:#333; font-size:12px; }
+	.owner-chip > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 	.owner-chip small { color:#666; white-space:nowrap; }
 	.document-table-wrap { border:1px solid #ccc; border-radius:3px; }
-	.document-table { margin:0; background:#fff; }
+	.document-table { width:100%; min-width:1040px; table-layout:fixed; margin:0; background:#fff; }
 	.document-table thead th { position:sticky; top:0; z-index:1; background:#666; color:#fff; font-size:12px; font-weight:700; }
-	.document-table td, .document-table th { vertical-align:middle !important; padding:10px 12px !important; }
-	.document-id { min-width:135px; font-weight:600; color:#333; }
+	.document-table td, .document-table th { vertical-align:middle !important; padding:8px 7px !important; overflow:hidden; }
+	.document-table .selection-column { width:30px; text-align:center; }
+	.document-id { width:120px; font-weight:600; color:#333; overflow-wrap:anywhere; }
 	.document-id small { display:block; margin-top:3px; color:#666; font-weight:400; }
+	.document-description-cell { width:125px; }
+	.document-description-content { display:-webkit-box; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow-wrap:anywhere; }
+	.division-cell { width:55px; text-align:center; overflow-wrap:anywhere; }
+	.category-cell { width:60px; text-align:center; }
+	.document-owners-cell { width:130px; }
 	.category-badge { display:inline-block; min-width:36px; padding:3px 7px; border-radius:3px; background:#777; color:#fff; text-align:center; font-size:11px; font-weight:600; }
 	.document-table .label { display:inline-block; padding:5px 7px; }
-	.document-actions { display:flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; }
-	.document-view-form { display:inline-block; margin:0; }
-	.document-actions .btn { min-width:64px; }
+	.review-status-cell { width:135px; }
+	.review-owner-badges { display:flex; flex-direction:column; gap:3px; margin-top:5px; }
+	.review-owner-badge { display:flex; align-items:center; justify-content:space-between; gap:5px; max-width:100%; padding:3px 5px; border:1px solid #d9dee3; border-radius:3px; font-size:10px; line-height:1.25; }
+	.review-owner-badge > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+	.review-owner-badge strong { flex:0 0 auto; font-size:9px; }
+	.owner-status-ok { background:#f0f8f0; border-color:#d2e8d2; color:#3c763d; }
+	.owner-status-nok { background:#fcf1f0; border-color:#ebc7c4; color:#a94442; }
+	.owner-status-waiting { background:#f5f5f5; color:#666; }
+	.document-action-cell { width:135px; min-width:130px; }
+	.document-actions { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); align-items:stretch; gap:4px; min-width:0; white-space:normal; }
+	.document-view-form { display:block; margin:0; }
+	.document-request-form { display:inline-block; margin:0; }
+	.document-actions .btn { width:100%; min-width:0; padding:4px 5px; font-size:11px; white-space:normal; line-height:1.2; }
+	.document-actions > a { grid-column:1 / -1; }
+	.review-date-cell { width:76px; white-space:nowrap; text-align:center; }
+	.document-table th.review-date-cell { white-space:normal; line-height:1.2; }
+	.review-note { width:110px; }
+	.review-note-content { display:-webkit-box; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow-wrap:anywhere; }
 	.document-review-disabled { cursor:not-allowed; opacity:.65; }
 	.document-view-button { color:#333; }
 	.document-view-button:hover, .document-view-button:focus { color:#23527c; border-color:#adadad; background:#e6e6e6; }
@@ -467,9 +528,9 @@
 		#bulkActionModal .modal-body { max-height:calc(100vh - 145px); overflow-y:auto; }
 		.summary-card { min-height:76px; padding:12px; }
 		.summary-card strong { font-size:21px; }
-		.document-table { min-width:760px; }
+		.document-table { min-width:1040px; }
+		.document-action-cell { width:130px; min-width:125px; }
 		.document-actions { gap:4px; }
-		.document-actions .btn { min-width:58px; }
 	}
 </style>
 <script>
@@ -615,10 +676,6 @@
 				data: form.serialize(),
 				headers: {'Accept': 'application/json'}
 			}).done(function (response) {
-				if (response.request_url) {
-					window.location.href = response.request_url;
-					return;
-				}
 				$('#documentReviewModal').modal('hide');
 				$('#owner-update-notice').removeClass('alert-danger').addClass('alert-success')
 					.text(response.message).prop('hidden', false);

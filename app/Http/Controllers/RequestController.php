@@ -14,6 +14,7 @@ use App\ApprovalHirarkiOther;
 use App\User;
 use App\UserLevel;
 use App\Masterlist;
+use App\DocumentReviewCycle;
 use DB;
 use File;
 use Auth;
@@ -37,7 +38,7 @@ class RequestController extends Controller
       $reviewRequestContext = session()->get('document_review_request_context');
       if ($reviewRequestContext !== null) {
         if (!Auth::check() || !is_array($reviewRequestContext)
-          || !isset($reviewRequestContext['document_id'], $reviewRequestContext['document_revision'], $reviewRequestContext['owner_id'])
+          || !isset($reviewRequestContext['document_id'], $reviewRequestContext['document_revision'], $reviewRequestContext['owner_id'], $reviewRequestContext['cycle_key'])
           || (int) Auth::user()->id !== (int) $reviewRequestContext['owner_id']) {
           abort(403, 'Only the document owner may create a request from this NOK review.');
         }
@@ -61,6 +62,45 @@ class RequestController extends Controller
         if (!$reviewedDocument || !$requestOwner || !$ownerLevel
           || !is_string($ownerLevel->dept) || !is_string($ownerLevel->plant)) {
           abort(403, 'The document owner request context is no longer valid.');
+        }
+
+        if (\Illuminate\Support\Facades\Schema::connection('mysql3')->hasTable('document_owner_reviews')) {
+          $hasNokReview = DB::connection('mysql3')->table('document_owner_reviews')
+            ->where('DOCID', $reviewRequestContext['document_id'])
+            ->where('DOCREV', $reviewRequestContext['document_revision'])
+            ->where('CYCLE_KEY', $reviewRequestContext['cycle_key'])
+            ->where('REVIEWED', 'NOK')->exists();
+          if (!$hasNokReview) {
+            $legacyCycleKey = DocumentReviewCycle::cycleKey(
+              $reviewedDocument->REVISION_DATE,
+              $reviewedDocument->REVIEWED_AT,
+              $reviewedDocument->DOCREV
+            );
+            if ($legacyCycleKey !== $reviewRequestContext['cycle_key']) {
+              abort(403, 'This document has no NOK result in the review cycle that started the request.');
+            }
+          }
+        }
+
+        $existingLink = DB::connection('mysql3')->table('document_review_request_links')
+          ->where('DOCID', $reviewRequestContext['document_id'])
+          ->where('DOCREV', $reviewRequestContext['document_revision'])
+          ->where('CYCLE_KEY', $reviewRequestContext['cycle_key'])->first();
+        if ($existingLink) {
+          if ($existingLink->REQUEST_ID) {
+            session()->forget('document_review_request_context');
+            $existingRequest = DB::connection('mysql3')->table('tbl_request')->where('id', $existingLink->REQUEST_ID)->first();
+            if ($existingRequest && $existingRequest->form_saved === 'yes') {
+              return redirect('/history_req_view/'.$existingLink->REQUEST_ID);
+            }
+            return redirect()->route('document_owner')->with('success', 'Request revisi untuk dokumen ini sudah dibuat dan sedang dilengkapi.');
+          }
+          if ((int) $existingLink->CREATED_BY !== (int) $reviewRequestContext['owner_id']) {
+            session()->forget('document_review_request_context');
+            return redirect()->route('document_owner')->with('success', 'Request revisi untuk dokumen ini sedang disiapkan oleh owner lain.');
+          }
+        } else {
+          abort(409, 'The revision request reservation is no longer available. Please reopen it from Document Owner.');
         }
 
         $reqby = $requestOwner->username;
@@ -140,7 +180,20 @@ class RequestController extends Controller
       $p4->approval_final = $approvalf;
       $p4->approval_mr = $approvalmr;
       $p4->session_id = session()->getId();
-      $p4->save();
+      DB::connection('mysql3')->transaction(function () use ($p4, $reviewRequestContext) {
+        $p4->save();
+        if ($reviewRequestContext !== null) {
+          $linked = DB::connection('mysql3')->table('document_review_request_links')
+            ->where('DOCID', $reviewRequestContext['document_id'])
+            ->where('DOCREV', $reviewRequestContext['document_revision'])
+            ->where('CYCLE_KEY', $reviewRequestContext['cycle_key'])
+            ->where('CREATED_BY', (int) $reviewRequestContext['owner_id'])
+            ->whereNull('REQUEST_ID')->update(['REQUEST_ID' => $p4->id]);
+          if ($linked !== 1) {
+            throw new \RuntimeException('The revision request could not be linked to its NOK review.');
+          }
+        }
+      });
       if ($reviewRequestContext !== null) {
         session()->forget('document_review_request_context');
       }

@@ -42,13 +42,49 @@
                     @else
                     <?php
                     $reviewDriver = DB::connection('mysql3')->getDriverName();
-                    $nextReviewDate = App\DocumentReviewCycle::nextReviewDateExpression($reviewDriver);
+                    $nextReviewDate = preg_replace(
+                        '/\b(DOCREV|REVISION_DATE|REVIEWED_AT)\b/',
+                        'masterlist.$1',
+                        App\DocumentReviewCycle::nextReviewDateExpression($reviewDriver)
+                    );
                     $today = $reviewDriver === 'sqlite' ? "DATE('now')" : 'CURDATE()';
-                    $reviewDueCount = App\Masterlist::whereIn('CATID', ['SOP', 'WI'])
+                    $multiOwnerAvailable = Illuminate\Support\Facades\Schema::connection('mysql3')->hasTable('document_owner_assignments');
+                    $ownerReviewHistoryAvailable = Illuminate\Support\Facades\Schema::connection('mysql3')->hasTable('document_owner_reviews');
+                    $dueDocumentsQuery = App\Masterlist::from('masterlist')->whereIn('CATID', ['SOP', 'WI'])
                         ->where('DOCSTATUS', 'Active')
-                        ->where('OWNER_ID', Auth::user()->id)
-                        ->whereRaw('('.$nextReviewDate.') <= '.$today)
-                        ->count();
+                        ->whereRaw('('.$nextReviewDate.') <= '.$today);
+                    if ($multiOwnerAvailable) {
+                        $dueDocumentsQuery->whereRaw(
+                            'EXISTS (SELECT 1 FROM document_owner_assignments doa WHERE doa.DOCID = masterlist.DOCID AND doa.DOCREV = masterlist.DOCREV AND doa.OWNER_ID = ?)',
+                            [Auth::user()->id]
+                        );
+                    } else {
+                        $dueDocumentsQuery->where('OWNER_ID', Auth::user()->id);
+                    }
+                    $dueDocuments = $dueDocumentsQuery->distinct()->get([
+                        'masterlist.DOCID', 'masterlist.DOCREV', 'masterlist.REVISION_DATE', 'masterlist.REVIEWED_AT',
+                    ]);
+                    $reviewedCycles = [];
+                    if ($ownerReviewHistoryAvailable && $dueDocuments->count()) {
+                        $dueDocumentIds = $dueDocuments->pluck('DOCID')->unique()->all();
+                        $ownerReviews = DB::connection('mysql3')->table('document_owner_reviews')
+                            ->where('OWNER_ID', Auth::user()->id)->whereIn('DOCID', $dueDocumentIds)
+                            ->get(['DOCID', 'DOCREV', 'CYCLE_KEY']);
+                        foreach ($ownerReviews as $ownerReview) {
+                            $reviewedCycles[$ownerReview->DOCID."\0".$ownerReview->DOCREV."\0".$ownerReview->CYCLE_KEY] = true;
+                        }
+                    }
+                    $reviewDueCount = 0;
+                    foreach ($dueDocuments as $dueDocument) {
+                        $cycleKey = App\DocumentReviewCycle::cycleKey(
+                            $dueDocument->REVISION_DATE,
+                            $dueDocument->REVIEWED_AT,
+                            $dueDocument->DOCREV
+                        );
+                        if ($cycleKey !== null && !isset($reviewedCycles[$dueDocument->DOCID."\0".$dueDocument->DOCREV."\0".$cycleKey])) {
+                            $reviewDueCount++;
+                        }
+                    }
                     ?>
                     @if (Auth::user()->custom=='superuser')
                     <ul class="nav navbar-nav">

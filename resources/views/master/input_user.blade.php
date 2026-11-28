@@ -130,6 +130,41 @@
     </form>
   </div>
 
+  <div class="user-list-filters well well-sm">
+    <form method="GET" action="{{ route('user') }}">
+      <div class="row">
+        <div class="col-sm-6 col-md-4">
+          <div class="form-group">
+            <label for="user-search">Cari user</label>
+            <input id="user-search" type="search" name="search" class="form-control" value="{{ $search }}" placeholder="Nama, email, atau username">
+          </div>
+        </div>
+        @foreach(['role' => 'Role', 'level' => 'Level', 'dept' => 'Dept', 'plant' => 'Plant'] as $filterKey => $filterLabel)
+        @php $selectedFilterValue = $filterKey === 'role' ? $role : ($filterKey === 'level' ? $level : ($filterKey === 'dept' ? $dept : $plant)); @endphp
+        <div class="col-sm-3 col-md-2">
+          <div class="form-group">
+            <label for="user-filter-{{ $filterKey }}">{{ $filterLabel }}</label>
+            <select id="user-filter-{{ $filterKey }}" name="{{ $filterKey }}" class="form-control">
+              <option value="">Semua</option>
+              @foreach($filterOptions[$filterKey] as $filterOption)
+              <option value="{{ $filterOption }}" {{ $selectedFilterValue === (string) $filterOption ? 'selected' : '' }}>{{ $filterOption }}</option>
+              @endforeach
+            </select>
+          </div>
+        </div>
+        @endforeach
+      </div>
+      <div class="user-filter-actions">
+        <span class="text-muted">{{ $users->total() }} user ditemukan</span>
+        <div>
+          <a href="{{ route('user') }}" class="btn btn-default">Reset</a>
+          <button type="submit" class="btn btn-primary"><i class="fa fa-search" aria-hidden="true"></i> Cari / Filter</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <div class="table-responsive">
   <table class="table table-bordered" id='mt' width='100%' height="" data-toggle="dataTable" data-form="deleteForm">
     <thead>
       <tr>
@@ -146,7 +181,7 @@
     </thead>
     <tbody>
       @php $no = ($users->currentpage()-1)* $users->perpage() + 1; @endphp
-      @foreach($users as $user)
+      @forelse($users as $user)
 
       <tr bgcolor="#fff">
         <td align='center'>{{$no}}</td>
@@ -171,10 +206,13 @@
       </tr>
 
       @php $no++; @endphp
-      @endforeach
+      @empty
+      <tr><td colspan="9" class="text-center text-muted">Tidak ada user yang cocok dengan pencarian atau filter ini.</td></tr>
+      @endforelse
 
     </tbody>
   </table>
+  </div>
   {{ $users->links() }}
 
 
@@ -217,5 +255,18 @@
     });
   });
 </script>
+
+<style>
+  .user-list-filters { margin: 0 0 16px; padding: 15px; background: #f7f9fb; border-color: #d9e0e6; }
+  .user-list-filters .form-group { margin-bottom: 10px; }
+  .user-list-filters label { display: block; margin-bottom: 5px; font-weight: 600; }
+  .user-filter-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .user-filter-actions > div { display: flex; gap: 7px; }
+  @media (max-width: 767px) {
+    .user-filter-actions { align-items: flex-start; flex-direction: column; }
+    .user-filter-actions > div { width: 100%; }
+    .user-filter-actions .btn { flex: 1; }
+  }
+</style>
 
 @endsection

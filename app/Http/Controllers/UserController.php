@@ -14,15 +14,42 @@ class UserController extends Controller
 {
     //
 
-    public function index()
+    public function index(Request $request)
       {
+       $search = trim((string) $request->input('search', ''));
+       $role = trim((string) $request->input('role', ''));
+       $level = trim((string) $request->input('level', ''));
+       $dept = trim((string) $request->input('dept', ''));
+       $plant = trim((string) $request->input('plant', ''));
 
-  		//$list = \App\Masterlist::orderBy('DOCID')->paginate(3);
-  		//select all with paginate
-  	   $users = \App\User::orderBy('username')->paginate(10);
-       $divs = \App\Division::orderBy('DIVID')->get();
-       $plants = \App\Plant::orderBy('PLANTID')->get();
-  	   return view('master/input_user', compact('users','divs','plants'));
+       $query = User::with('userlevel');
+       if ($search !== '') {
+           $query->where(function ($userQuery) use ($search) {
+               $term = '%'.$search.'%';
+               $userQuery->where('username', 'like', $term)
+                   ->orWhere('name', 'like', $term)
+                   ->orWhere('email', 'like', $term);
+           });
+       }
+       foreach (['role' => $role, 'level' => $level, 'dept' => $dept, 'plant' => $plant] as $column => $value) {
+           if ($value !== '') {
+               // Use an IN subquery so this filter also works with the app's older Laravel query builder.
+               $query->whereIn('id', UserLevel::select('userid')->where($column, $value));
+           }
+       }
+
+       $users = $query->orderBy('username')->paginate(10)->appends($request->query());
+       $divs = Division::orderBy('DIVID')->get();
+       $plants = Plant::orderBy('PLANTID')->get();
+       $filterOptions = [];
+       foreach (['role', 'level', 'dept', 'plant'] as $column) {
+           $filterOptions[$column] = UserLevel::whereNotNull($column)->where($column, '<>', '')
+               ->distinct()->orderBy($column)->pluck($column);
+       }
+
+       return view('master/input_user', compact(
+           'users', 'divs', 'plants', 'search', 'role', 'level', 'dept', 'plant', 'filterOptions'
+       ));
       }
 
       public function add(Request $request)
