@@ -52,8 +52,8 @@
           <td style="text-align: left; width: 83%;">
             <select id='req_type' name='req_type' class='form-control' required>
               <option value=''>- select -&nbsp;</option>
-              <option value='p4-no7'>Pengajuan Permintaan / Perubahan / Pembatalan Dokumen / Catatan Mutu - Keamanan Pangan - SHE (FRM/01-PQMS/07)&nbsp;</option>
-              <option value='p4-no8'>Pengajuan Permintaan / Pemusnahan Salinan Dokumen Softcopy / Hardcopy (FRM/01-PQMS/08)&nbsp;</option>
+              <option value='p4-no7'>Pengajuan Permintaan / Perubahan / Pembatalan Dokumen / Catatan Mutu - Keamanan Pangan - SHE&nbsp;</option>
+              <option value='p4-no8'>Pengajuan Permintaan / Pemusnahan Salinan Dokumen Softcopy / Hardcopy&nbsp;</option>
               <!--<option value='p4-no9'>Pengajuan Permintaan Form Cetakan &nbsp;</option>-->
               <option value='change-folder'>Penambahan / Perubahan / Penghapusan Folder Dokumen &nbsp;</option>
               <option value='frm-it-01'>Pengajuan Permintaan Instalasi / Perbaikan / Perubahan Hardware / Software (FRM/05-IT/01)&nbsp;</option>
