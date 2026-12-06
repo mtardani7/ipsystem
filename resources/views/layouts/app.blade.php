@@ -41,7 +41,7 @@
                     </ul>
                     @else
                     <?php
-                    $reviewDriver = DB::connection('mysql3')->getDriverName();
+                    $reviewDriver = Illuminate\Support\Facades\DB::connection('mysql3')->getDriverName();
                     $nextReviewDate = preg_replace(
                         '/\b(DOCREV|REVISION_DATE|REVIEWED_AT)\b/',
                         'masterlist.$1',
@@ -67,7 +67,7 @@
                     $reviewedCycles = [];
                     if ($ownerReviewHistoryAvailable && $dueDocuments->count()) {
                         $dueDocumentIds = $dueDocuments->pluck('DOCID')->unique()->all();
-                        $ownerReviews = DB::connection('mysql3')->table('document_owner_reviews')
+                        $ownerReviews = Illuminate\Support\Facades\DB::connection('mysql3')->table('document_owner_reviews')
                             ->where('OWNER_ID', Auth::user()->id)->whereIn('DOCID', $dueDocumentIds)
                             ->get(['DOCID', 'DOCREV', 'CYCLE_KEY']);
                         foreach ($ownerReviews as $ownerReview) {

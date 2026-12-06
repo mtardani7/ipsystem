@@ -1,6 +1,6 @@
 Dear Bapak/Ibu {{ $ownerName }},
 
-Dokumen yang menjadi tanggung jawab Bapak/Ibu telah mencapai waktu yang ditentukan untuk dilakukan annual review.
+Dokumen yang menjadi tanggung jawab Bapak/Ibu telah mencapai periode review yang ditentukan.
 
 Review tetap wajib dilakukan meskipun tidak diperlukan perubahan pada dokumen.
 

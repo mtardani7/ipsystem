@@ -54,12 +54,13 @@ class DocumentReviewCycle
             return null;
         }
 
-        $nextYear = (int) $baseDate->format('Y') + 1;
+        $reviewYears = DocumentReviewReminderSettings::current()['review_years'];
+        $nextYear = (int) $baseDate->format('Y') + $reviewYears;
         if ($baseDate->format('m-d') === '02-29' && !checkdate(2, 29, $nextYear)) {
             return $baseDate->copy()->setDate($nextYear, 2, 28)->startOfDay();
         }
 
-        return $baseDate->copy()->addYear()->startOfDay();
+        return $baseDate->copy()->addYears($reviewYears)->startOfDay();
     }
 
     public static function isDue($revisionDate, $reviewedAt, Carbon $today = null, $docrev = null)
@@ -125,19 +126,23 @@ class DocumentReviewCycle
             .' THEN '.$revisionDate.' ELSE DATE(REVIEWED_AT) END';
     }
 
-    public static function nextReviewDateExpression($driver)
+    public static function nextReviewDateExpression($driver, $reviewYears = null)
     {
+        if ($reviewYears === null) {
+            $reviewYears = DocumentReviewReminderSettings::current()['review_years'];
+        }
+        $reviewYears = max(1, min(10, (int) $reviewYears));
         $baseDate = '('.self::baseDateExpression($driver).')';
 
         if ($driver === 'sqlite') {
-            $nextYear = "DATE(".$baseDate.", '+1 year')";
+            $nextYear = "DATE(".$baseDate.", '+".$reviewYears." year')";
 
             return "CASE WHEN strftime('%m-%d', ".$baseDate.") = '02-29'"
                 ." AND strftime('%m-%d', ".$nextYear.") = '03-01'"
-                .' THEN DATE('.$baseDate.", '+1 year', '-1 day') ELSE ".$nextYear.' END';
+                .' THEN DATE('.$baseDate.", '+".$reviewYears." year', '-1 day') ELSE ".$nextYear.' END';
         }
 
-        return 'DATE(DATE_ADD('.$baseDate.', INTERVAL 1 YEAR))';
+        return 'DATE(DATE_ADD('.$baseDate.', INTERVAL '.$reviewYears.' YEAR))';
     }
 
     public static function reviewedForCurrentRevisionExpression($driver = 'mysql')

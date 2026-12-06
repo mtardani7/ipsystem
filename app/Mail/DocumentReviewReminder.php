@@ -25,9 +25,9 @@ class DocumentReviewReminder extends Mailable
         if ($documentCount === 1) {
             $subject = '[IPSystem] Document Review Required - '.$this->documents[0]->DOCID;
         } elseif ($documentCount > 1) {
-            $subject = '[IPSystem] Annual Document Review Required - '.$documentCount.' Documents';
+            $subject = '[IPSystem] Document Review Required - '.$documentCount.' Documents';
         } else {
-            $subject = '[IPSystem] Annual Document Review Required';
+            $subject = '[IPSystem] Document Review Required';
         }
 
         return $this->from(config('mail.from.address'), config('mail.from.name'))

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Division;
 use App\DocumentReviewCycle;
 use App\DocumentReviewReminderService;
+use App\DocumentReviewReminderSettings;
 use App\Masterlist;
 use App\User;
 use App\UserLevel;
@@ -12,6 +13,7 @@ use Auth;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Validator;
 
 class DocumentOwnerController extends Controller
 {
@@ -37,8 +39,9 @@ class DocumentOwnerController extends Controller
             : Schema::connection('mysql3')->hasTable('document_review_reminder_tracking');
 
         $canManageOwner = $this->canManageOwner();
+        $reminderSettings = DocumentReviewReminderSettings::current();
         if ($missingColumns) {
-            return view('master.document_owner', compact('missingColumns', 'canManageOwner', 'reminderTrackingAvailable', 'multiOwnerAvailable'));
+            return view('master.document_owner', compact('missingColumns', 'canManageOwner', 'reminderTrackingAvailable', 'multiOwnerAvailable', 'reminderSettings'));
         }
 
         $currentUserId = Auth::user()->id;
@@ -186,7 +189,7 @@ class DocumentOwnerController extends Controller
         return view('master.document_owner', compact(
             'missingColumns', 'canManageOwner', 'currentUserId', 'divisions', 'ownerUsers', 'ownerOptions',
             'category', 'division', 'owner', 'status', 'documentStatus', 'needReview', 'search', 'summary', 'documents',
-            'myDocuments', 'hasActiveFilters', 'reminderTrackingAvailable', 'multiOwnerAvailable', 'requestLinksAvailable'
+            'myDocuments', 'hasActiveFilters', 'reminderTrackingAvailable', 'multiOwnerAvailable', 'requestLinksAvailable', 'reminderSettings'
         ));
     }
 
@@ -274,19 +277,44 @@ class DocumentOwnerController extends Controller
         return redirect()->route('create_req');
     }
 
-    public function previewReminders()
+    public function previewReminders(Request $request)
     {
         $this->authorizeReminderSending();
+        $validator = Validator::make($request->all(), [
+            'review_years' => 'required|integer|min:1|max:10',
+            'reminder_count' => 'required|integer|min:1|max:15',
+            'reminder_window_days' => 'required|integer|min:1|max:90',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(['message' => $validator->errors()->first()], 422);
+        }
+        $settings = DocumentReviewReminderSettings::normalize($validator->getData());
+        if ((int) $settings['reminder_count'] > (int) $settings['reminder_window_days'] + 1) {
+            return response()->json(['message' => 'Reminder count must fit inside the selected reminder window.'], 422);
+        }
 
-        return response()->json(app(DocumentReviewReminderService::class)->preview());
+        return response()->json((new DocumentReviewReminderService($settings))->preview());
     }
 
-    public function sendReminders()
+    public function sendReminders(Request $request)
     {
         $this->authorizeReminderSending();
         $this->requireReminderTracking();
+        $validator = Validator::make($request->all(), [
+            'review_years' => 'required|integer|min:1|max:10',
+            'reminder_count' => 'required|integer|min:1|max:15',
+            'reminder_window_days' => 'required|integer|min:1|max:90',
+        ]);
+        if ($validator->fails()) {
+            return back()->withErrors($validator)->withInput();
+        }
+        $settings = DocumentReviewReminderSettings::normalize($validator->getData());
+        if ((int) $settings['reminder_count'] > (int) $settings['reminder_window_days'] + 1) {
+            return back()->withErrors(['reminder_count' => 'Reminder count must fit inside the selected reminder window.'])->withInput();
+        }
+        $settings = DocumentReviewReminderSettings::save($settings);
 
-        $result = app(DocumentReviewReminderService::class)->send();
+        $result = (new DocumentReviewReminderService($settings))->send();
 
         return redirect()->route('document_owner')->with('reminder_result', $result);
     }
@@ -294,7 +322,7 @@ class DocumentOwnerController extends Controller
     private function authorizeReminderSending()
     {
         if (!$this->canManageOwner()) {
-            abort(403, 'Only superusers may send annual review reminders.');
+            abort(403, 'Only superusers may send document review reminders.');
         }
     }
 
@@ -306,7 +334,7 @@ class DocumentOwnerController extends Controller
             ? 'document_review_reminder_owner_tracking'
             : 'document_review_reminder_tracking';
         if (!Schema::connection('mysql3')->hasTable($trackingTable)) {
-            abort(503, 'Annual review reminder tracking is unavailable until its additive migration has been applied.');
+            abort(503, 'Document review reminder tracking is unavailable until its additive migration has been applied.');
         }
     }
 
@@ -556,7 +584,7 @@ class DocumentOwnerController extends Controller
         }
         try {
             if (!DocumentReviewCycle::isDue($document->REVISION_DATE, $document->REVIEWED_AT, null, $document->DOCREV)) {
-                return response()->json(['message' => 'Document is not yet due for annual review.'], 422);
+                return response()->json(['message' => 'Document is not yet due for review.'], 422);
             }
         } catch (\Exception $e) {
             return response()->json(['message' => 'The document review cycle contains an invalid date.'], 422);

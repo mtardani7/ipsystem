@@ -9,7 +9,7 @@ class SendDocumentReviewReminders extends Command
 {
     protected $signature = 'document-review:send-reminders';
 
-    protected $description = 'Email document owners when an annual SOP/WI review is due';
+    protected $description = 'Send document review reminders using the saved review schedule';
 
     public function handle()
     {

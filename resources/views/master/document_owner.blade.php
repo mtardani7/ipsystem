@@ -5,7 +5,7 @@
 	<div class="page-header document-review-header">
 		<div>
 			<h2>Document Review &amp; Owner Management</h2>
-			<p class="text-muted">Manage SOP/WI Document Owners and annual review status.</p>
+			<p class="text-muted">Manage SOP/WI Document Owners and review status.</p>
 		</div>
 		@if($canManageOwner && empty($missingColumns))
 		<button type="button" class="btn btn-primary" id="preview-review-reminders"
@@ -34,7 +34,7 @@
 	@if(Session::has('reminder_result'))
 	<?php $reminderResult = Session::get('reminder_result'); ?>
 	<div class="alert {{ $reminderResult['failed'] > 0 ? 'alert-warning' : 'alert-success' }}" role="status">
-		<strong>Annual Review Reminder Result</strong>
+		<strong>Document Review Reminder Result</strong>
 		<div>Owners: {{ $reminderResult['owners'] }} | Documents: {{ $reminderResult['documents'] }}</div>
 		<div>Emails sent: {{ $reminderResult['emails_sent'] }} | Failed: {{ $reminderResult['failed'] }}</div>
 		@if(!empty($reminderResult['failures']))
@@ -368,20 +368,40 @@
 					{{ csrf_field() }}
 					<div class="modal-header">
 						<button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
-						<h4 class="modal-title" id="reviewReminderTitle">Annual Review Reminder</h4>
+						<h4 class="modal-title" id="reviewReminderTitle">Pengaturan Reminder Review</h4>
 					</div>
-					@endif
 					<div class="modal-body">
-						<p>Ready to send:</p>
+						<div class="row">
+							<div class="col-sm-4">
+								<div class="form-group">
+									<label for="reminder-review-years">Periode review (tahun)</label>
+									<input class="form-control reminder-setting" type="number" id="reminder-review-years" name="review_years" min="1" max="10" required value="{{ $reminderSettings['review_years'] }}">
+								</div>
+							</div>
+							<div class="col-sm-4">
+								<div class="form-group">
+									<label for="reminder-count">Jumlah pengingat</label>
+									<input class="form-control reminder-setting" type="number" id="reminder-count" name="reminder_count" min="1" max="15" required value="{{ $reminderSettings['reminder_count'] }}">
+								</div>
+							</div>
+							<div class="col-sm-4">
+								<div class="form-group">
+									<label for="reminder-window-days">Rentang pengingat (hari)</label>
+									<input class="form-control reminder-setting" type="number" id="reminder-window-days" name="reminder_window_days" min="1" max="90" required value="{{ $reminderSettings['reminder_window_days'] }}">
+								</div>
+							</div>
+						</div>
+						<p class="text-muted">Pengingat akan dibagi rata selama rentang yang dipilih. Pengaturan langsung berlaku, termasuk untuk rangkaian pengingat yang sedang berjalan.</p>
+						<p>Dokumen yang akan dikirimkan:</p>
 						<ul class="list-unstyled reminder-preview-counts">
 							<li><strong id="reminder-preview-documents">0</strong> Documents</li>
 							<li><strong id="reminder-preview-owners">0</strong> Owners</li>
 						</ul>
 						<div class="alert alert-warning">
-							<strong>Not assigned: <span id="reminder-preview-unassigned">0</span> Documents</strong><br>
-							Documents without an Owner will NOT receive a reminder.
+							<strong>Belum memiliki owner: <span id="reminder-preview-unassigned">0</span> dokumen</strong><br>
+							Dokumen tanpa owner tidak akan menerima pengingat.
 						</div>
-						<p>Each Owner will receive one email containing all of their due documents.</p>
+						<p>Setiap owner menerima satu email berisi dokumen yang sudah jatuh tempo.</p>
 						<div id="reminder-tracking-warning" class="alert alert-danger" hidden>
 							Reminder sending requires the additive cycle-tracking migration. No emails can be sent until it is applied.
 						</div>
@@ -395,6 +415,7 @@
 			</div>
 		</div>
 	</div>
+	@endif
 	<div class="modal fade" id="documentReviewModal" tabindex="-1" role="dialog" aria-labelledby="documentReviewTitle">
 		<div class="modal-dialog" role="document">
 			<div class="modal-content">
@@ -440,7 +461,7 @@
 </div>
 
 <style>
-	.document-review-page { max-width: 1440px; }
+	.document-review-page { max-width: 1440px; padding-bottom:80px; }
 	.document-review-header { display:flex; align-items:center; justify-content:space-between; gap:16px; border-bottom:1px solid #ddd; margin:20px 0; padding-bottom:12px; }
 	.document-review-header h2 { margin:0 0 6px; font-size:22px; font-weight:500; color:#333; }
 	.document-review-header p { margin:0; }
@@ -449,6 +470,7 @@
 	.summary-card span { color:#555; font-size:13px; }
 	.summary-card strong { margin-top:5px; color:#333; font-size:24px; line-height:1.1; }
 	.reminder-preview-counts { display:flex; gap:24px; margin:10px 0 16px; font-size:16px; }
+	#reviewReminderModal .modal-body { padding-bottom:28px; }
 	.reminder-failures { margin:8px 0 0; }
 	.filter-panel { margin-bottom:15px; padding:15px; border:1px solid #ccc; border-radius:3px; background:#fff; }
 	.filter-panel .form-group { width:100%; margin-bottom:10px; }
@@ -612,16 +634,20 @@
 			$('.owner-choice-empty').prop('hidden', visibleCount > 0);
 		});
 		$(document).on('change', '#bulk-owner-options input[name="owner_ids[]"]', updateOwnerSelectionSummary);
-		$('#preview-review-reminders').on('click', function () {
-			var button = $(this);
+		function loadReminderPreview() {
+			var button = $('#preview-review-reminders');
 			var sendButton = $('#send-review-reminders').prop('disabled', true);
 			$('#reminder-preview-error').prop('hidden', true).text('');
 			$('#reminder-tracking-warning').prop('hidden', true);
 			$('#reminder-preview-documents, #reminder-preview-owners, #reminder-preview-unassigned').text('…');
-			$('#reviewReminderModal').modal('show');
 			$.ajax({
 				url: button.attr('data-preview-url'),
 				method: 'GET',
+				data: {
+					review_years: $('#reminder-review-years').val(),
+					reminder_count: $('#reminder-count').val(),
+					reminder_window_days: $('#reminder-window-days').val()
+				},
 				dataType: 'json',
 				headers: {'Accept': 'application/json'}
 			}).done(function (preview) {
@@ -629,14 +655,20 @@
 				$('#reminder-preview-owners').text(preview.owners);
 				$('#reminder-preview-unassigned').text(preview.without_owner);
 				$('#reminder-tracking-warning').prop('hidden', preview.tracking_available);
-				sendButton.prop('disabled', preview.documents === 0 || !preview.tracking_available);
+				sendButton.prop('disabled', !preview.tracking_available)
+				.text(preview.documents === 0 ? 'Simpan Pengaturan' : 'Simpan & Kirim');
 			}).fail(function (xhr) {
 				var response = xhr.responseJSON || {};
 				$('#reminder-preview-error').text(response.message || 'Reminder preview could not be loaded.').prop('hidden', false);
 			});
+		}
+		$('#preview-review-reminders').on('click', function () {
+			$('#reviewReminderModal').modal('show');
+			loadReminderPreview();
 		});
+		$(document).on('change', '.reminder-setting', loadReminderPreview);
 		$('#review-reminder-form').on('submit', function () {
-			$('#send-review-reminders').prop('disabled', true).text('Sending…');
+			$('#send-review-reminders').prop('disabled', true).text('Menyimpan…');
 		});
 		$('#bulk-action-form').on('submit', function (event) {
 			if (!$('#selected-document-inputs input').length) {

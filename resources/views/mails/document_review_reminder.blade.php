@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Annual Document Review</title>
+	<title>Document Review</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f5f5f5;font-family:Arial,Helvetica,sans-serif;color:#333333;">
 	<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f5f5f5;">
@@ -16,7 +16,7 @@
 					<tr>
 						<td style="padding:22px;font-size:14px;line-height:1.6;color:#333333;">
 							<p style="margin:0 0 16px;">Dear Bapak/Ibu {{ $ownerName }},</p>
-							<p style="margin:0 0 12px;">Dokumen yang menjadi tanggung jawab Bapak/Ibu telah mencapai waktu yang ditentukan untuk dilakukan annual review.</p>
+							<p style="margin:0 0 12px;">Dokumen yang menjadi tanggung jawab Bapak/Ibu telah mencapai periode review yang ditentukan.</p>
 							<p style="margin:0 0 18px;">Review tetap wajib dilakukan meskipun tidak diperlukan perubahan pada dokumen.</p>
 
 							<p style="margin:0 0 10px;font-weight:bold;">Documents requiring review:</p>

@@ -19,15 +19,17 @@ class DocumentReviewReminderService
     private $multiOwnerAvailable;
     private $trackingTable;
     private $ownerReviewsAvailable;
+    private $settings;
 
-    public function __construct()
+    public function __construct(array $settings = null)
     {
+        $this->settings = DocumentReviewReminderSettings::normalize($settings ?: DocumentReviewReminderSettings::current());
         $this->connection = DB::connection('mysql3');
         $this->driver = $this->connection->getDriverName();
         $this->nextReviewDate = preg_replace(
             '/\b(DOCREV|REVISION_DATE|REVIEWED_AT)\b/',
             'masterlist.$1',
-            DocumentReviewCycle::nextReviewDateExpression($this->driver)
+            DocumentReviewCycle::nextReviewDateExpression($this->driver, $this->settings['review_years'])
         );
         $this->today = $this->driver === 'sqlite' ? "DATE('now')" : 'CURDATE()';
         $this->multiOwnerAvailable = Schema::connection('mysql3')->hasTable('document_owner_assignments')
@@ -52,13 +54,14 @@ class DocumentReviewReminderService
             'owners' => count($groups),
             'without_owner' => $this->activeUnassignedCount(),
             'tracking_available' => $this->reminderTrackingAvailable,
+            'settings' => $this->settings,
         ];
     }
 
     public function send()
     {
         if (!$this->reminderTrackingAvailable) {
-            throw new \RuntimeException('Annual review reminder tracking is unavailable until its additive migration has been applied.');
+            throw new \RuntimeException('Document review reminder tracking is unavailable until its additive migration has been applied.');
         }
         $groups = $this->eligibleOwnerGroups();
         $result = [
@@ -88,7 +91,7 @@ class DocumentReviewReminderService
                 $this->releaseClaims($claimedDocuments);
                 $result['failed']++;
                 $result['failures'][] = $this->failureLabel($group, 'Email could not be sent.');
-                \Log::error('Annual review reminder failed for owner '.$ownerId.' ('.get_class($e).').');
+                \Log::error('Document review reminder failed for owner '.$ownerId.' ('.get_class($e).').');
             }
         }
 
@@ -105,26 +108,42 @@ class DocumentReviewReminderService
                 foreach ($this->connection->table($this->trackingTable)
                     ->whereIn('DOCID', $documentIds)->get() as $tracking) {
                     $key = $tracking->DOCID."\0".$tracking->DOCREV."\0".(isset($tracking->OWNER_ID) ? $tracking->OWNER_ID : 0);
-                    $previousCycles[$key] = $tracking->REMINDER_CYCLE;
+                    $previousCycles[$key] = $tracking;
                 }
             }
 
             foreach ($documents as $document) {
-                $cycleKey = DocumentReviewCycle::cycleKey(
+                $reviewCycleKey = DocumentReviewCycle::cycleKey(
                     $document->REVISION_DATE,
                     $document->REVIEWED_AT,
                     $document->DOCREV
                 );
+                $cycleKey = $reviewCycleKey === null
+                    ? null : $reviewCycleKey.'|years:'.$this->settings['review_years'];
                 $ownerId = (int) (isset($document->REMINDER_OWNER_ID) ? $document->REMINDER_OWNER_ID : $document->OWNER_ID);
                 $documentKey = $document->DOCID."\0".$document->DOCREV."\0".($this->ownerTracking ? $ownerId : 0);
-                $previousCycle = isset($previousCycles[$documentKey]) ? $previousCycles[$documentKey] : null;
-                if ($cycleKey === null || ($this->reminderTrackingAvailable && $previousCycle === $cycleKey)) {
+                $tracking = isset($previousCycles[$documentKey]) ? $previousCycles[$documentKey] : null;
+                $previousCycle = $tracking ? $tracking->REMINDER_CYCLE : null;
+                $sameCycle = $tracking && $previousCycle === $cycleKey;
+                $reminderCount = $sameCycle ? (int) $tracking->REMINDER_COUNT : 0;
+                $lastSentAt = $sameCycle ? $tracking->LAST_SENT_AT : null;
+                $firstSentAt = $sameCycle ? $tracking->FIRST_SENT_AT : null;
+                $today = \Carbon\Carbon::today();
+                $nextReminderNumber = $reminderCount + 1;
+                $daysFromFirstReminder = $this->settings['reminder_count'] > 1
+                    ? (int) ceil($this->settings['reminder_window_days'] * ($nextReminderNumber - 1) / ($this->settings['reminder_count'] - 1))
+                    : 0;
+                $firstReminderAt = $firstSentAt ?: $lastSentAt;
+                if ($cycleKey === null || ($this->reminderTrackingAvailable && $sameCycle && (
+                    $reminderCount >= $this->settings['reminder_count']
+                    || ($firstReminderAt && \Carbon\Carbon::parse($firstReminderAt)->startOfDay()->addDays($daysFromFirstReminder)->gt($today))
+                ))) {
                     continue;
                 }
                 if ($this->multiOwnerAvailable && $this->ownerReviewsAvailable
                     && $this->connection->table('document_owner_reviews')->where('DOCID', $document->DOCID)
                         ->where('DOCREV', $document->DOCREV)->where('OWNER_ID', $ownerId)
-                        ->where('CYCLE_KEY', $cycleKey)->exists()) {
+                        ->where('CYCLE_KEY', $reviewCycleKey)->exists()) {
                     continue;
                 }
 
@@ -138,6 +157,9 @@ class DocumentReviewReminderService
                 }
                 $document->REMINDER_CYCLE_KEY = $cycleKey;
                 $document->PREVIOUS_REMINDER_CYCLE = $previousCycle;
+                $document->TRACKING_PREVIOUS_COUNT = $tracking ? (int) $tracking->REMINDER_COUNT : 0;
+                $document->TRACKING_PREVIOUS_SENT_AT = $tracking ? $tracking->LAST_SENT_AT : null;
+                $document->TRACKING_PREVIOUS_FIRST_SENT_AT = $tracking ? $tracking->FIRST_SENT_AT : null;
                 $document->REVISION_LABEL = $this->revisionLabel($document->DOCREV);
                 $document->REVISION_DATE_LABEL = $this->formatDate(
                     $document->EFFECTIVE_REVISION_DATE
@@ -237,23 +259,43 @@ class DocumentReviewReminderService
                 ->where('DOCREV', $document->DOCREV);
             if ($this->ownerTracking) $update->where('OWNER_ID', (int) $ownerId);
             $this->whereSameValue($update, 'REMINDER_CYCLE', $document->PREVIOUS_REMINDER_CYCLE);
-            if ($update->update(['REMINDER_CYCLE' => $document->REMINDER_CYCLE_KEY]) === 1) {
+            $this->whereSameValue($update, 'REMINDER_COUNT', $document->TRACKING_PREVIOUS_COUNT);
+            $this->whereSameValue($update, 'LAST_SENT_AT', $document->TRACKING_PREVIOUS_SENT_AT);
+            $this->whereSameValue($update, 'FIRST_SENT_AT', $document->TRACKING_PREVIOUS_FIRST_SENT_AT);
+            $now = \Carbon\Carbon::now()->format('Y-m-d H:i:s');
+            $nextCount = $document->PREVIOUS_REMINDER_CYCLE === $document->REMINDER_CYCLE_KEY
+                ? ((int) $document->TRACKING_PREVIOUS_COUNT + 1) : 1;
+            $firstSentAt = $nextCount === 1
+                ? $now
+                : ($document->TRACKING_PREVIOUS_FIRST_SENT_AT ?: $document->TRACKING_PREVIOUS_SENT_AT);
+            if ($update->update([
+                'REMINDER_CYCLE' => $document->REMINDER_CYCLE_KEY,
+                'REMINDER_COUNT' => $nextCount,
+                'LAST_SENT_AT' => $now,
+                'FIRST_SENT_AT' => $firstSentAt,
+            ]) === 1) {
+                $document->CLAIMED_REMINDER_COUNT = $nextCount;
+                $document->CLAIMED_REMINDER_SENT_AT = $now;
+                $document->CLAIMED_REMINDER_FIRST_SENT_AT = $firstSentAt;
                 $claimed[] = $document;
                 continue;
             }
 
-            if ($document->PREVIOUS_REMINDER_CYCLE !== null) {
-                continue;
-            }
-
+            if ($document->PREVIOUS_REMINDER_CYCLE !== null || $document->TRACKING_PREVIOUS_COUNT !== 0) continue;
             try {
                 $claim = [
                     'DOCID' => $document->DOCID,
                     'DOCREV' => $document->DOCREV,
                     'REMINDER_CYCLE' => $document->REMINDER_CYCLE_KEY,
+                    'REMINDER_COUNT' => 1,
+                    'LAST_SENT_AT' => $now,
+                    'FIRST_SENT_AT' => $now,
                 ];
                 if ($this->ownerTracking) $claim['OWNER_ID'] = (int) $ownerId;
                 $tracking->insert($claim);
+                $document->CLAIMED_REMINDER_COUNT = 1;
+                $document->CLAIMED_REMINDER_SENT_AT = $now;
+                $document->CLAIMED_REMINDER_FIRST_SENT_AT = $now;
                 $claimed[] = $document;
             } catch (QueryException $e) {
                 if ($e->getCode() !== '23000') {
@@ -271,10 +313,18 @@ class DocumentReviewReminderService
             $query = $this->connection->table($this->trackingTable)
                 ->where('DOCID', $document->DOCID)
                 ->where('DOCREV', $document->DOCREV)
-                ->where('REMINDER_CYCLE', $document->REMINDER_CYCLE_KEY);
+                ->where('REMINDER_CYCLE', $document->REMINDER_CYCLE_KEY)
+                ->where('REMINDER_COUNT', $document->CLAIMED_REMINDER_COUNT)
+                ->where('LAST_SENT_AT', $document->CLAIMED_REMINDER_SENT_AT)
+                ->where('FIRST_SENT_AT', $document->CLAIMED_REMINDER_FIRST_SENT_AT);
             if ($this->ownerTracking) $query->where('OWNER_ID', (int) $document->REMINDER_OWNER_ID);
-            if (!$query->update(['REMINDER_CYCLE' => $document->PREVIOUS_REMINDER_CYCLE])) {
-                \Log::error('Failed to release annual review reminder claim for document '.$document->DOCID.'.');
+            if (!$query->update([
+                'REMINDER_CYCLE' => $document->PREVIOUS_REMINDER_CYCLE,
+                'REMINDER_COUNT' => $document->TRACKING_PREVIOUS_COUNT,
+                'LAST_SENT_AT' => $document->TRACKING_PREVIOUS_SENT_AT,
+                'FIRST_SENT_AT' => $document->TRACKING_PREVIOUS_FIRST_SENT_AT,
+            ])) {
+                \Log::error('Failed to release document review reminder claim for document '.$document->DOCID.'.');
             }
         }
     }

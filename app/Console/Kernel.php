@@ -25,7 +25,7 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule)
     {
-        // Annual review reminders are sent only after a superuser confirms them.
+        $schedule->command('document-review:send-reminders')->dailyAt('09:00')->withoutOverlapping();
     }
 
     /**
