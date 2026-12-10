@@ -13,9 +13,31 @@ use Session;
 class ApprovalHirarkiController extends Controller
 {
     //
-    public function index()
+    public function index(Request $request)
     {
-      $datas = ApprovalHirarki::orderBy('dept')->paginate(15);
+      $search = trim((string) $request->input('search', ''));
+      $dept = (string) $request->input('dept', '');
+      $plant = (string) $request->input('plant', '');
+      $query = ApprovalHirarki::query();
+
+      if ($dept !== '') {
+        $query->where('dept', $dept);
+      }
+      if ($plant !== '') {
+        $query->where('plant', $plant);
+      }
+      if ($search !== '') {
+        $query->where(function ($searchQuery) use ($search) {
+          $term = '%'.$search.'%';
+          $searchQuery->where('dept', 'like', $term)
+            ->orWhere('plant', 'like', $term)
+            ->orWhere('approval1', 'like', $term)
+            ->orWhere('approval2', 'like', $term)
+            ->orWhere('approval_final', 'like', $term);
+        });
+      }
+
+      $datas = $query->orderBy('dept')->paginate(15)->appends($request->query());
       $plants = Plant::all();
       $divs = Division::all();
       $users = User::all();

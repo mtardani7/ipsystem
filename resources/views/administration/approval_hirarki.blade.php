@@ -97,6 +97,37 @@
   </form>
   </div>
 
+  <form method="GET" action="{{ route('approval_hirarki') }}" class="well well-sm">
+    <div class="row">
+      <div class="col-sm-4">
+        <label for="filter-search">Cari dept, plant, atau approver</label>
+        <input type="text" id="filter-search" name="search" class="form-control" value="{{ request('search') }}" placeholder="Nama approver atau kata kunci">
+      </div>
+      <div class="col-sm-3">
+        <label for="filter-dept">Dept</label>
+        <select id="filter-dept" name="dept" class="form-control">
+          <option value="">Semua dept</option>
+          @foreach ($divs as $div)
+          <option value="{{ $div->DIVID }}" {{ request('dept') == $div->DIVID ? 'selected' : '' }}>{{ $div->DIVID }}</option>
+          @endforeach
+        </select>
+      </div>
+      <div class="col-sm-3">
+        <label for="filter-plant">Plant</label>
+        <select id="filter-plant" name="plant" class="form-control">
+          <option value="">Semua plant</option>
+          @foreach ($plants as $plant)
+          <option value="{{ $plant->PLANTID }}" {{ request('plant') == $plant->PLANTID ? 'selected' : '' }}>{{ $plant->PLANTID }}</option>
+          @endforeach
+        </select>
+      </div>
+      <div class="col-sm-2" style="padding-top:25px;">
+        <button type="submit" class="btn btn-primary">Filter</button>
+        <a href="{{ route('approval_hirarki') }}" class="btn btn-default">Reset</a>
+      </div>
+    </div>
+  </form>
+
   <table  class="table table-bordered" id='mt' width='100%' height="" data-toggle="dataTable" data-form="deleteForm">
   		<thead>
   		<tr >
