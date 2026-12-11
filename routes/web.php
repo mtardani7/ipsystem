@@ -21,6 +21,7 @@ Route::post('/document-owner/bulk', 'DocumentOwnerController@bulkUpdate')->name(
 Route::post('/document-owner/single', 'DocumentOwnerController@updateOwner')->name('document_owner.single');
 Route::post('/document-owner/review', 'DocumentOwnerController@submitReview')->name('document_owner.review');
 Route::post('/document-owner/request', 'DocumentOwnerController@createNokRequest')->name('document_owner.request');
+Route::get('/document-owner/request/draft/{id}', 'DocumentOwnerController@resumeNokRequestDraft')->middleware('auth')->name('document_owner.request.draft');
 Route::get('/document-owner/reminders/preview', 'DocumentOwnerController@previewReminders')->name('document_owner.reminders.preview');
 Route::post('/document-owner/reminders/send', 'DocumentOwnerController@sendReminders')->name('document_owner.reminders.send');
 Route::get('/home/{div}/{cat}', 'HomeController@viewlist')->name('home-viewlist');

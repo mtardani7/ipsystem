@@ -252,22 +252,25 @@
 							data-revision-date="{{ $document->EFFECTIVE_REVISION_DATE ? date('d-m-Y', strtotime($document->EFFECTIVE_REVISION_DATE)) : 'Not Set' }}"
 							data-next-review-date="{{ $document->NEXT_REVIEW_DATE ? date('d-m-Y', strtotime($document->NEXT_REVIEW_DATE)) : 'Not Set' }}"
 							data-owner-name="{{ $assignedOwnerLabel }}">Review</button>
-						@elseif($showReviewAction && $document->REVIEW_REQUEST_ID)
+						@elseif($showReviewAction && $document->ALL_OWNERS_REVIEWED && $reviewStatus === 'NOK' && $document->REVIEW_REQUEST_ID)
 							@if($document->REVIEW_REQUEST_SAVED)
 							<a href="{{ url('/history_req_view/'.$document->REVIEW_REQUEST_ID) }}" class="btn btn-info btn-xs">Request #{{ $document->REVIEW_REQUEST_ID }}</a>
 							@else
-							<button type="button" class="btn btn-default btn-xs" disabled>Request #{{ $document->REVIEW_REQUEST_ID }} · draft</button>
-							@endif
-						@elseif($showReviewAction && $document->REVIEW_REQUEST_CREATED_BY === (int) $currentUserId && $reviewStatus === 'NOK')
 							<form method="post" action="{{ route('document_owner.request') }}" class="document-request-form">
 								{{ csrf_field() }}
 								<input type="hidden" name="document_id" value="{{ $document->DOCID }}">
 								<input type="hidden" name="document_revision" value="{{ $document->DOCREV }}">
-								<button type="submit" class="btn btn-warning btn-xs">Lanjutkan</button>
+								<button type="submit" class="btn btn-warning btn-xs">Lanjutkan Draft #{{ $document->REVIEW_REQUEST_ID }}</button>
 							</form>
-						@elseif($showReviewAction && $document->REVIEW_REQUEST_CREATED_BY)
-						<button type="button" class="btn btn-default btn-xs" disabled>Request sedang disiapkan</button>
-						@elseif($showReviewAction && $reviewStatus === 'NOK')
+							@endif
+						@elseif($showReviewAction && $document->ALL_OWNERS_REVIEWED && $reviewStatus === 'NOK' && $document->REVIEW_REQUEST_CREATED_BY)
+							<form method="post" action="{{ route('document_owner.request') }}" class="document-request-form">
+								{{ csrf_field() }}
+								<input type="hidden" name="document_id" value="{{ $document->DOCID }}">
+								<input type="hidden" name="document_revision" value="{{ $document->DOCREV }}">
+								<button type="submit" class="btn btn-warning btn-xs">Lanjutkan Request</button>
+							</form>
+						@elseif($showReviewAction && $document->ALL_OWNERS_REVIEWED && $reviewStatus === 'NOK')
 							@if($requestLinksAvailable)
 							<form method="post" action="{{ route('document_owner.request') }}" class="document-request-form">
 								{{ csrf_field() }}

@@ -219,7 +219,7 @@ class DocumentOwnerController extends Controller
         if ($multiOwnerAvailable) {
             $finalReview = DB::connection('mysql3')->table('document_owner_reviews')
                 ->where('DOCID', $docid)->where('DOCREV', $docrev)
-                ->where('OWNER_ID', $document->REVIEWED_BY)->where('REVIEWED', 'NOK')
+                ->where('OWNER_ID', $document->REVIEWED_BY)
                 ->where('REVIEWED_AT', '<=', $document->REVIEWED_AT)
                 ->orderBy('REVIEWED_AT', 'desc')->first();
             if ($finalReview) {
@@ -231,6 +231,7 @@ class DocumentOwnerController extends Controller
                     abort(409, 'The NOK review cycle could not be verified.');
                 }
             }
+            $this->requireAllOwnersReviewed($docid, $docrev, $cycleKey);
         } elseif ((int) $document->REVIEWED_BY !== $ownerId) {
             abort(403, 'Only the owner who submitted NOK can create the request.');
         }
@@ -243,10 +244,7 @@ class DocumentOwnerController extends Controller
                 if ($existingRequest && $existingRequest->form_saved === 'yes') {
                     return redirect('/history_req_view/'.$existingLink->REQUEST_ID);
                 }
-                return redirect()->route('document_owner')->with('success', 'Request revisi untuk dokumen ini sudah dibuat dan sedang dilengkapi.');
-            }
-            if ((int) $existingLink->CREATED_BY !== $ownerId) {
-                return redirect()->route('document_owner')->with('success', 'Request revisi untuk dokumen ini sedang disiapkan oleh owner lain.');
+                return redirect()->route('document_owner.request.draft', ['id' => $existingLink->REQUEST_ID]);
             }
         } else {
             try {
@@ -260,8 +258,12 @@ class DocumentOwnerController extends Controller
                 if (!$existingLink) {
                     throw $e;
                 }
-                if ((int) $existingLink->CREATED_BY !== $ownerId || $existingLink->REQUEST_ID) {
-                    return redirect()->route('document_owner')->with('success', 'Request revisi untuk dokumen ini sedang disiapkan atau sudah dibuat.');
+                if ($existingLink->REQUEST_ID) {
+                    $existingRequest = DB::connection('mysql3')->table('tbl_request')->where('id', $existingLink->REQUEST_ID)->first();
+                    if ($existingRequest && $existingRequest->form_saved === 'yes') {
+                        return redirect('/history_req_view/'.$existingLink->REQUEST_ID);
+                    }
+                    return redirect()->route('document_owner.request.draft', ['id' => $existingLink->REQUEST_ID]);
                 }
             }
         }
@@ -275,6 +277,93 @@ class DocumentOwnerController extends Controller
         session()->flash('document_review_notice', 'Buat satu request revisi untuk dokumen '.$document->DOCID.' revisi '.$document->DOCREV.'.');
 
         return redirect()->route('create_req');
+    }
+
+    public function resumeNokRequestDraft($requestId)
+    {
+        $link = DB::connection('mysql3')->table('document_review_request_links')
+            ->where('REQUEST_ID', $requestId)->first();
+        if (!$link) {
+            abort(404, 'Draft request tidak ditemukan.');
+        }
+
+        $requestRow = DB::connection('mysql3')->table('tbl_request')->where('id', $requestId)->first();
+        if (!$requestRow) {
+            abort(404, 'Data request tidak ditemukan.');
+        }
+
+        $document = Masterlist::where('DOCID', $link->DOCID)->where('DOCREV', $link->DOCREV)
+            ->whereIn('CATID', ['SOP', 'WI'])->where('DOCSTATUS', 'Active')->first();
+        $ownerId = (int) Auth::user()->id;
+        $multiOwnerAvailable = Schema::connection('mysql3')->hasTable('document_owner_assignments')
+            && Schema::connection('mysql3')->hasTable('document_owner_reviews');
+        if (!$document || $document->REVIEWED !== 'NOK'
+            || !DocumentReviewCycle::hasCurrentReview($document->REVISION_DATE, $document->REVIEWED_AT, $document->DOCREV)
+            || !$this->isAssignedOwner($document, $ownerId, $multiOwnerAvailable)) {
+            abort(403, 'Hanya owner dokumen pada siklus review ini yang dapat melanjutkan draft.');
+        }
+        if ($multiOwnerAvailable) {
+            $this->requireAllOwnersReviewed($link->DOCID, $link->DOCREV, $link->CYCLE_KEY);
+        }
+        if ($requestRow->form_saved === 'yes') {
+            return redirect('/history_req_view/'.$requestId);
+        }
+
+        $formViews = [
+            'form_p4-no7' => 'form_p4-no7',
+            'form_p4-no8' => 'form_p4-no8',
+            'form_p4-no9' => 'form_p4-no9',
+            'form_change-folder' => 'form_change-folder',
+            'form_it-01' => 'form_it-01',
+        ];
+        if (!isset($formViews[$requestRow->type])) {
+            abort(409, 'Jenis draft request ini tidak dapat dilanjutkan dari Document Review.');
+        }
+
+        session()->put('document_review_request_context', [
+            'document_id' => $link->DOCID,
+            'document_revision' => $link->DOCREV,
+            'owner_id' => $ownerId,
+            'cycle_key' => $link->CYCLE_KEY,
+        ]);
+
+        return view('request.'.$formViews[$requestRow->type], [
+            'reqby' => $requestRow->reqby,
+            'reqplant' => $requestRow->plant,
+            'reqdept' => $requestRow->dept,
+            'reqtype' => $requestRow->type,
+            'request_id' => $requestRow->id,
+        ]);
+    }
+
+    private function requireAllOwnersReviewed($docid, $docrev, $cycleKey)
+    {
+        $assignments = DB::connection('mysql3')->table('document_owner_assignments')
+            ->where('DOCID', $docid)->where('DOCREV', $docrev)->get(['OWNER_ID']);
+        $ownerIds = [];
+        foreach ($assignments as $assignment) {
+            $ownerIds[(int) $assignment->OWNER_ID] = true;
+        }
+        if (!count($ownerIds)) {
+            abort(409, 'Dokumen belum memiliki owner untuk siklus review ini.');
+        }
+
+        $reviews = DB::connection('mysql3')->table('document_owner_reviews')
+            ->where('DOCID', $docid)->where('DOCREV', $docrev)->where('CYCLE_KEY', $cycleKey)
+            ->whereIn('OWNER_ID', array_keys($ownerIds))->get(['OWNER_ID', 'REVIEWED']);
+        $reviewedOwners = [];
+        foreach ($reviews as $review) {
+            $reviewedOwners[(int) $review->OWNER_ID] = true;
+        }
+        if (count($reviewedOwners) !== count($ownerIds)) {
+            abort(409, 'Semua Document Owner harus menyelesaikan review sebelum request revisi dapat dibuat.');
+        }
+        foreach ($reviews as $review) {
+            if ($review->REVIEWED === 'NOK') {
+                return;
+            }
+        }
+        abort(409, 'Request revisi hanya tersedia jika hasil akhir review adalah NOK.');
     }
 
     public function previewReminders(Request $request)
@@ -455,17 +544,30 @@ class DocumentOwnerController extends Controller
             $document->ASSIGNED_OWNER_IDS = $assignedIds;
             $document->ASSIGNED_OWNER_NAMES = $names;
             $document->OWNER_RESPONSES = $responses;
+            $reviewedAssignedCount = 0;
+            $hasNokReview = false;
+            foreach ($assignedIds as $assignedOwnerId) {
+                if (isset($responses[$assignedOwnerId])) {
+                    $reviewedAssignedCount++;
+                    if ($responses[$assignedOwnerId]->REVIEWED === 'NOK') $hasNokReview = true;
+                }
+            }
+            $document->ALL_OWNERS_REVIEWED = count($assignedIds) > 0 && $reviewedAssignedCount === count($assignedIds);
             $requestLink = $requestLinksAvailable && $cycleKey !== null
                 && isset($requestRows[$key."\0".$cycleKey]) ? $requestRows[$key."\0".$cycleKey] : null;
             $document->REVIEW_REQUEST_ID = $requestLink ? $requestLink->REQUEST_ID : null;
             $document->REVIEW_REQUEST_CREATED_BY = $requestLink ? (int) $requestLink->CREATED_BY : null;
             $document->REVIEW_REQUEST_SAVED = $requestLink && $requestLink->REQUEST_FORM_SAVED === 'yes';
             $document->MY_REVIEW = isset($responses[(int) Auth::user()->id]) ? $responses[(int) Auth::user()->id] : null;
-            $document->REVIEW_PROGRESS = count($responses).'/'.count($assignedIds);
-            if ($document->REVIEWED === 'NOK' && $document->REVIEWED_AT && $document->REVIEWED_FOR_CURRENT_REVISION) {
+            $document->REVIEW_PROGRESS = $reviewedAssignedCount.'/'.count($assignedIds);
+            if ($document->REVIEWED === 'NOK' && $document->REVIEWED_AT && $document->REVIEWED_FOR_CURRENT_REVISION
+                && !$document->ALL_OWNERS_REVIEWED) {
+                $document->FINAL_REVIEW_STATUS = 'PENDING';
+            } elseif ($document->REVIEWED === 'NOK' && $document->REVIEWED_AT && $document->REVIEWED_FOR_CURRENT_REVISION) {
                 $document->FINAL_REVIEW_STATUS = 'NOK';
             } elseif ($document->ANNUAL_REVIEW_DUE && count($responses) > 0) {
-                $document->FINAL_REVIEW_STATUS = count($responses) >= count($assignedIds) ? 'OK' : 'PENDING';
+                $document->FINAL_REVIEW_STATUS = $document->ALL_OWNERS_REVIEWED
+                    ? ($hasNokReview ? 'NOK' : 'OK') : 'PENDING';
             } elseif (($document->REVIEWED === 'OK' || $document->REVIEWED === 'NOK')
                 && $document->REVIEWED_FOR_CURRENT_REVISION) {
                 $document->FINAL_REVIEW_STATUS = $document->REVIEWED;
@@ -672,7 +774,7 @@ class DocumentOwnerController extends Controller
                 }
             }
             $allOwnersResponded = count($assignedOwnerIds) > 0 && count($cycleReviews) >= count($assignedOwnerIds);
-            if ($hasNok || $allOwnersResponded) {
+            if ($allOwnersResponded) {
                 $finalStatus = $hasNok ? 'NOK' : 'OK';
                 $notes = [];
                 foreach ($cycleReviews as $cycleReview) {
@@ -697,7 +799,7 @@ class DocumentOwnerController extends Controller
 
         if ($finalStatus === 'NOK') {
             return response()->json([
-                'message' => 'Hasil review tersimpan sebagai NOK. Gunakan tombol Buat Request Revisi jika tindak lanjut diperlukan.',
+                'message' => 'Semua owner sudah menyelesaikan review. Hasil akhir dokumen adalah NOK dan request revisi sekarang dapat dibuat.',
                 'final_status' => 'NOK',
             ]);
         }
@@ -705,7 +807,7 @@ class DocumentOwnerController extends Controller
             session()->forget('document_review_request_context');
             return response()->json(['message' => 'All assigned owners reviewed OK. The final document result is OK.', 'final_status' => 'OK']);
         }
-        return response()->json(['message' => 'Your review was saved. Waiting for the other assigned owners.', 'final_status' => 'PENDING']);
+        return response()->json(['message' => 'Review Anda tersimpan. Menunggu semua owner menyelesaikan review sebelum hasil akhir dan request revisi tersedia.', 'final_status' => 'PENDING']);
     }
 
     private function isAssignedOwner($document, $ownerId, $multiOwnerAvailable)
