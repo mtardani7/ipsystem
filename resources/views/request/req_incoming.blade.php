@@ -13,6 +13,80 @@
 <label style="font-size:24px;">New Request Incoming</label>
 </div>
 
+<form method="GET" action="{{ route('incoming_req') }}" class="well well-sm incoming-request-filters">
+	<div class="row">
+		<div class="col-md-6 col-sm-12">
+			<label for="incoming-search">Cari request</label>
+			<input type="text" id="incoming-search" name="search" class="form-control" value="{{ $search }}" placeholder="ID, pemohon, dept, atau plant">
+		</div>
+		<div class="col-md-3 col-sm-6">
+			<label for="incoming-dept">Dept</label>
+			<select id="incoming-dept" name="dept" class="form-control">
+				<option value="">Semua dept</option>
+				@foreach($filterOptions['departments'] as $optionDept)
+				<option value="{{ $optionDept }}" {{ $dept === $optionDept ? 'selected' : '' }}>{{ $optionDept }}</option>
+				@endforeach
+			</select>
+		</div>
+		<div class="col-md-3 col-sm-6">
+			<label for="incoming-plant">Plant</label>
+			<select id="incoming-plant" name="plant" class="form-control">
+				<option value="">Semua plant</option>
+				@foreach($filterOptions['plants'] as $optionPlant)
+				<option value="{{ $optionPlant }}" {{ $plant === $optionPlant ? 'selected' : '' }}>{{ $optionPlant }}</option>
+				@endforeach
+			</select>
+		</div>
+	</div>
+	<div class="row">
+		<div class="col-md-3 col-sm-6">
+			<label for="incoming-type">Jenis request</label>
+			<select id="incoming-type" name="type" class="form-control">
+				<option value="">Semua jenis</option>
+				<option value="form_p4-no7" {{ $type === 'form_p4-no7' ? 'selected' : '' }}>P4 No. 7</option>
+				<option value="form_p4-no8" {{ $type === 'form_p4-no8' ? 'selected' : '' }}>P4 No. 8</option>
+				<option value="form_p4-no9" {{ $type === 'form_p4-no9' ? 'selected' : '' }}>P4 No. 9</option>
+				<option value="form_change-folder" {{ $type === 'form_change-folder' ? 'selected' : '' }}>Change Folder</option>
+				<option value="form_it-01" {{ $type === 'form_it-01' ? 'selected' : '' }}>IT Request</option>
+			</select>
+		</div>
+		<div class="col-md-3 col-sm-6">
+			<label for="incoming-status">Status</label>
+			<select id="incoming-status" name="status" class="form-control">
+				<option value="">Semua status</option>
+				<option value="waiting" {{ $status === 'waiting' ? 'selected' : '' }}>Waiting</option>
+				<option value="approved" {{ $status === 'approved' ? 'selected' : '' }}>Approved</option>
+			</select>
+		</div>
+		<div class="col-md-3 col-sm-6">
+			<label for="incoming-date-from">Tanggal request dari</label>
+			<input type="date" id="incoming-date-from" name="date_from" class="form-control" value="{{ $dateFrom }}">
+		</div>
+		<div class="col-md-3 col-sm-6">
+			<label for="incoming-date-to">Sampai</label>
+			<input type="date" id="incoming-date-to" name="date_to" class="form-control" value="{{ $dateTo }}">
+		</div>
+	</div>
+	<div class="incoming-request-filter-actions">
+		<button type="submit" class="btn btn-primary">Terapkan filter</button>
+		<a href="{{ route('incoming_req') }}" class="btn btn-default">Reset</a>
+	</div>
+</form>
+
+<style>
+	.incoming-request-filters { padding:16px; }
+	.incoming-request-filters .row + .row { margin-top:12px; }
+	.incoming-request-filters label { display:block; margin-bottom:6px; font-size:14px; }
+	.incoming-request-filter-actions { margin-top:14px; text-align:right; }
+	.incoming-request-filter-actions .btn + .btn { margin-left:6px; }
+	@media (max-width:767px) {
+		.incoming-request-filters [class*="col-"] { margin-bottom:12px; }
+		.incoming-request-filters .row + .row { margin-top:0; }
+		.incoming-request-filter-actions { display:flex; gap:8px; }
+		.incoming-request-filter-actions .btn { flex:1; margin:0 !important; }
+	}
+</style>
+
 <table  class="table table-bordered" id='mt' width='100%' height="" data-toggle="dataTable" data-form="deleteForm">
 		<thead>
 		<tr >

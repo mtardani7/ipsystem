@@ -61,6 +61,41 @@
 		</form>
 	</div>
 
+	<form method="GET" action="{{ route('input_dist') }}" class="well well-sm master-list-filters">
+		<div class="master-list-filter-row">
+			<div class="master-list-filter-field">
+				<label for="distribution-search">Cari Distribution</label>
+				<input type="text" id="distribution-search" name="search" class="form-control" value="{{ $search }}" placeholder="Nomor, ID, atau nama division">
+			</div>
+			<div class="master-list-filter-select">
+				<label for="distribution-division">Division</label>
+				<select id="distribution-division" name="division" class="form-control">
+					<option value="">Semua division</option>
+					@foreach($divs as $divisionOption)
+					<option value="{{ $divisionOption->DIVID }}" {{ $division === $divisionOption->DIVID ? 'selected' : '' }}>{{ $divisionOption->DIVID }}</option>
+					@endforeach
+				</select>
+			</div>
+			<div class="master-list-filter-actions">
+				<button type="submit" class="btn btn-primary">Terapkan filter</button>
+				<a href="{{ route('input_dist') }}" class="btn btn-default">Reset</a>
+			</div>
+		</div>
+	</form>
+	<style>
+		.master-list-filters { padding:16px; margin-bottom:15px; }
+		.master-list-filters label { display:block; margin-bottom:6px; font-size:14px; }
+		.master-list-filter-row { display:flex; align-items:flex-end; gap:12px; }
+		.master-list-filter-field { flex:2 1 360px; min-width:220px; }
+		.master-list-filter-select { flex:1 1 200px; min-width:180px; }
+		.master-list-filter-actions { display:flex; flex:0 0 auto; gap:8px; }
+		@media (max-width:767px) {
+			.master-list-filter-row { align-items:stretch; flex-direction:column; }
+			.master-list-filter-field, .master-list-filter-select { width:100%; min-width:0; }
+			.master-list-filter-actions .btn { flex:1; }
+		}
+	</style>
+
 	<table class="table table-bordered" id='mt' width='100%' height="" data-toggle="dataTable" data-form="deleteForm">
 		<thead>
 			<tr>

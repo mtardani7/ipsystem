@@ -15,11 +15,22 @@ use Alert;
 class DivController extends Controller
 {
     //
-	public function index()
+	public function index(Request $request)
     {
-    $divs = \App\Division::orderBy('DIVID')->paginate(10);
+		$search = trim((string) $request->input('search', ''));
+		$plant = trim((string) $request->input('plant', ''));
+		$query = Division::query();
+		if ($search !== '') {
+			$query->where(function ($filter) use ($search) {
+				$filter->where('DIVNO', 'like', '%'.$search.'%')
+					->orWhere('DIVID', 'like', '%'.$search.'%')
+					->orWhere('DIVDESC', 'like', '%'.$search.'%');
+			});
+		}
+		if ($plant !== '') $query->where('PLANT', $plant);
+		$divs = $query->orderBy('DIVID')->paginate(10)->appends($request->query());
 		$plants = \App\Plant::orderBy('PLANTID')->get();
-        return view('master/input_div', compact('divs','plants'));
+        return view('master/input_div', compact('divs','plants','search','plant'));
     }
 
 	public function add(Request $request)

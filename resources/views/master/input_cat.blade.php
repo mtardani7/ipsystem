@@ -50,6 +50,30 @@
 		</form>
 	</div>
 
+	<form method="GET" action="{{ route('input_cat') }}" class="well well-sm master-list-filters">
+		<div class="master-list-filter-row">
+			<div class="master-list-filter-field">
+				<label for="category-search">Cari Category</label>
+				<input type="text" id="category-search" name="search" class="form-control" value="{{ $search }}" placeholder="Category ID atau deskripsi">
+			</div>
+			<div class="master-list-filter-actions">
+				<button type="submit" class="btn btn-primary">Terapkan filter</button>
+				<a href="{{ route('input_cat') }}" class="btn btn-default">Reset</a>
+			</div>
+		</div>
+	</form>
+	<style>
+		.master-list-filters { padding:16px; margin-bottom:15px; }
+		.master-list-filters label { display:block; margin-bottom:6px; font-size:14px; }
+		.master-list-filter-row { display:flex; align-items:flex-end; gap:12px; }
+		.master-list-filter-field { flex:1 1 auto; min-width:0; }
+		.master-list-filter-actions { display:flex; flex:0 0 auto; gap:8px; }
+		@media (max-width:767px) {
+			.master-list-filter-row { align-items:stretch; flex-direction:column; }
+			.master-list-filter-actions .btn { flex:1; }
+		}
+	</style>
+
 	<table class="table table-bordered" id='mt' width='100%' height="" data-toggle="dataTable" data-form="deleteForm">
 		<thead>
 			<tr>

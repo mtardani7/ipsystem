@@ -13,10 +13,18 @@ use Alert;
 class PlantController extends Controller
 {
     //
-	public function index()
+	public function index(Request $request)
     {
-        $plants = \App\Plant::orderBy('PLANTID')->paginate(10);
-        return view('master/input_plant', compact('plants'));
+		$search = trim((string) $request->input('search', ''));
+		$query = Plant::query();
+		if ($search !== '') {
+			$query->where(function ($filter) use ($search) {
+				$filter->where('PLANTID', 'like', '%'.$search.'%')
+					->orWhere('PLANTDESC', 'like', '%'.$search.'%');
+			});
+		}
+		$plants = $query->orderBy('PLANTID')->paginate(10)->appends($request->query());
+		return view('master/input_plant', compact('plants', 'search'));
     }
 
 	public function add(Request $request)

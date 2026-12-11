@@ -10,11 +10,22 @@ use Session;
 class DistController extends Controller
 {
     //
-    public function index()
+    public function index(Request $request)
       {
+      $search = trim((string) $request->input('search', ''));
+      $division = trim((string) $request->input('division', ''));
+      $query = \App\Distribution::query();
+      if ($search !== '') {
+        $query->where(function ($filter) use ($search) {
+          $filter->where('DIVDIST', 'like', '%'.$search.'%')
+            ->orWhere('DIVID', 'like', '%'.$search.'%')
+            ->orWhere('DIVDESC', 'like', '%'.$search.'%');
+        });
+      }
+      if ($division !== '') $query->where('DIVID', $division);
       $divs = \App\Division::orderBy('DIVID')->get();
-      $dists = \App\Distribution::orderBy('DIVID')->paginate(10);
-      return view('master/input_dist', compact('divs','dists'));
+      $dists = $query->orderBy('DIVID')->paginate(10)->appends($request->query());
+      return view('master/input_dist', compact('divs','dists','search','division'));
       }
 
   	public function add(Request $request)

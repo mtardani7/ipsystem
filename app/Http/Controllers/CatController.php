@@ -13,10 +13,18 @@ use Alert;
 class CatController extends Controller
 {
     //
-	public function index()
+	public function index(Request $request)
     {
-        $cats = \App\Category::orderBy('CATID')->paginate(10);
-        return view('master/input_cat', compact('cats'));
+		$search = trim((string) $request->input('search', ''));
+		$query = Category::query();
+		if ($search !== '') {
+			$query->where(function ($filter) use ($search) {
+				$filter->where('CATID', 'like', '%'.$search.'%')
+					->orWhere('CATDESC', 'like', '%'.$search.'%');
+			});
+		}
+		$cats = $query->orderBy('CATID')->paginate(10)->appends($request->query());
+		return view('master/input_cat', compact('cats', 'search'));
     }
 
 	public function add(Request $request)

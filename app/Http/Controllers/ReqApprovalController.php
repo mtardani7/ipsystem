@@ -11,13 +11,49 @@ use DB;
 class ReqApprovalController extends Controller
 {
     //
-    public function index()
+    public function index(Request $request)
     {
       $user = Auth::user()->name;
-      $matchThese = ['approval1' => $user, 'approval2' => $user, 'approval_final' => $user, 'approval_mr' => $user];
-      $matchAnd = ['form_saved' => 'yes', 'verified' => 'yes'];
-      $reqs =  Req::orwhere($matchThese)->where($matchAnd)->orderBy('date_request','desc')->get();
-      return view('request/req_approval',compact('reqs','user'));
+      $search = trim((string) $request->input('search', ''));
+      $dept = trim((string) $request->input('dept', ''));
+      $plant = trim((string) $request->input('plant', ''));
+      $type = trim((string) $request->input('type', ''));
+      $status = trim((string) $request->input('status', ''));
+      $dateFrom = $request->input('date_from');
+      $dateTo = $request->input('date_to');
+      $validDate = function ($value) {
+        if (!is_string($value) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $parts)) return false;
+        return checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]);
+      };
+
+      $baseQuery = Req::where(function ($approverQuery) use ($user) {
+        $approverQuery->where('approval1', $user)->orWhere('approval2', $user)
+          ->orWhere('approval_final', $user)->orWhere('approval_mr', $user);
+      })->where('form_saved', 'yes')->where('verified', 'yes');
+      $query = clone $baseQuery;
+      if ($search !== '') {
+        $query->where(function ($searchQuery) use ($search) {
+          $searchQuery->where('reqby', 'like', '%'.$search.'%')
+            ->orWhere('dept', 'like', '%'.$search.'%')
+            ->orWhere('plant', 'like', '%'.$search.'%');
+          if (ctype_digit($search)) $searchQuery->orWhere('id', (int) $search);
+        });
+      }
+      if ($dept !== '') $query->where('dept', $dept);
+      if ($plant !== '') $query->where('plant', $plant);
+      if ($type !== '') $query->where('type', $type);
+      if (in_array($status, ['waiting', 'approved', 'reject'], true)) $query->where('status', $status);
+      if ($validDate($dateFrom)) $query->whereDate('date_request', '>=', $dateFrom);
+      if ($validDate($dateTo)) $query->whereDate('date_request', '<=', $dateTo);
+
+      $reqs = $query->orderBy('date_request', 'desc')->get();
+      $filterOptions = [
+        'departments' => (clone $baseQuery)->whereNotNull('dept')->distinct()->orderBy('dept')->pluck('dept'),
+        'plants' => (clone $baseQuery)->whereNotNull('plant')->distinct()->orderBy('plant')->pluck('plant'),
+      ];
+      return view('request/req_approval', compact(
+        'reqs', 'user', 'search', 'dept', 'plant', 'type', 'status', 'dateFrom', 'dateTo', 'filterOptions'
+      ));
     }
 
     public function approve(Request $request)

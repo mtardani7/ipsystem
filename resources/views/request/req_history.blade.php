@@ -20,43 +20,43 @@
         <label style="font-size:24px;">Request History</label>
     </div>
 
-    <div style="margin-bottom:10px;">
-        <span style="float:left;">
-            <!--<a href='# ' class='btn btn-default btn-xs'>New data</a>
-            <a href='# ' class='btn btn-default btn-xs'>New data</a>
-            <a href='# ' class='btn btn-default btn-xs'>New data</a>-->
-        </span>
-        &nbsp;
-        <span style="float:right;margin-bottom:5px;">
-            <table width='650'>
-                <tr>
-                    <form action='{{ route('history_search') }}' method='post'>
-                        {{ csrf_field() }}
-                        <td class='tableContent'>Select type :</td>
-                        <td class='tableContent'>
-                            <select id='type' name='type' class='form-control' style='width:97%;' required>
-                                <option value='form_p4-no7'>form_p4-no7&nbsp;</option>
-                                <option value='form_p4-no8'>form_p4-no8&nbsp;</option>
-                            </select>
-                        </td>
-                        <td class='tableContent'>Select field :</td>
-                        <td class='tableContent'>
-                            <select id='field' name='field' class='form-control' style='width:97%;' required>
-                                <option value='docid'>Doc. ID&nbsp;</option>
-                                <option value='desc'>Doc. Desc&nbsp;</option>
-                            </select>
-                        </td>
-                        <td class='tableContent'>
-                            <input type='text' id='keyword' name='keyword' style='width:97%;'/>
-                        </td>
-                        <td colspan='2' class='tableField' align='right'>
-                            <input class="btn btn-sm btn-primary" type='submit' id='go' name='submit' value='Search' style='width:97%;'/>
-                        </td>
-                    </form>
-                </tr>
-            </table>
-        </span>
-    </div>
+    <form action="{{ route('history_search') }}" method="post" class="well well-sm history-document-search">
+        {{ csrf_field() }}
+        <div class="row">
+            <div class="col-md-3 col-sm-6">
+                <label for="history-search-type">Jenis request</label>
+                <select id="history-search-type" name="type" class="form-control" required>
+                    <option value="form_p4-no7">Form P4 No. 7</option>
+                    <option value="form_p4-no8">Form P4 No. 8</option>
+                </select>
+            </div>
+            <div class="col-md-3 col-sm-6">
+                <label for="history-search-field">Cari berdasarkan</label>
+                <select id="history-search-field" name="field" class="form-control" required>
+                    <option value="docid">Nomor dokumen</option>
+                    <option value="desc">Deskripsi dokumen</option>
+                </select>
+            </div>
+            <div class="col-md-6 col-sm-12">
+                <label for="history-search-keyword">Kata kunci</label>
+                <input type="text" id="history-search-keyword" name="keyword" class="form-control" placeholder="Masukkan nomor atau deskripsi dokumen" required>
+            </div>
+        </div>
+        <div class="history-search-actions">
+            <button type="submit" class="btn btn-primary">Cari dokumen</button>
+            <button type="reset" class="btn btn-default">Reset</button>
+        </div>
+    </form>
+
+    <style>
+        .history-document-search { padding:16px; margin-bottom:15px; }
+        .history-document-search label { display:block; margin-bottom:6px; font-size:14px; }
+        .history-search-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+        @media (max-width:767px) {
+            .history-document-search [class*="col-"] { margin-bottom:12px; }
+            .history-search-actions .btn { flex:1; }
+        }
+    </style>
 
     @php $isRequestAdmin = in_array(Auth::user()->custom, ['admin', 'superuser'], true); @endphp
     <table class="table table-bordered" id='mt' width='100%' height="" data-toggle="dataTable">

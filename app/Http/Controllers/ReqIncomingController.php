@@ -17,11 +17,49 @@ use File;
 class ReqIncomingController extends Controller
 {
     //
-    public function index()
+    public function index(Request $request)
     {
+      $search = trim((string) $request->input('search', ''));
+      $dept = trim((string) $request->input('dept', ''));
+      $plant = trim((string) $request->input('plant', ''));
+      $type = trim((string) $request->input('type', ''));
+      $status = trim((string) $request->input('status', ''));
+      $dateFrom = $request->input('date_from');
+      $dateTo = $request->input('date_to');
+      $validDate = function ($value) {
+        if (!is_string($value) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $parts)) return false;
+        return checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]);
+      };
 
-      $reqs = Req::where('verified','no')->orderBy('date_request')->paginate(20);
-      return view('request/req_incoming',compact('reqs'));
+      $baseQuery = Req::where('verified', 'no')->where(function ($statusQuery) {
+        $statusQuery->where('status', '<>', 'reject')->orWhereNull('status');
+      });
+      $query = clone $baseQuery;
+      if ($search !== '') {
+        $query->where(function ($searchQuery) use ($search) {
+          $searchQuery->where('reqby', 'like', '%'.$search.'%')
+            ->orWhere('dept', 'like', '%'.$search.'%')
+            ->orWhere('plant', 'like', '%'.$search.'%');
+          if (ctype_digit($search)) {
+            $searchQuery->orWhere('id', (int) $search);
+          }
+        });
+      }
+      if ($dept !== '') $query->where('dept', $dept);
+      if ($plant !== '') $query->where('plant', $plant);
+      if ($type !== '') $query->where('type', $type);
+      if (in_array($status, ['waiting', 'approved'], true)) $query->where('status', $status);
+      if ($validDate($dateFrom)) $query->whereDate('date_request', '>=', $dateFrom);
+      if ($validDate($dateTo)) $query->whereDate('date_request', '<=', $dateTo);
+
+      $reqs = $query->orderBy('date_request')->paginate(20)->appends($request->query());
+      $filterOptions = [
+        'departments' => (clone $baseQuery)->whereNotNull('dept')->distinct()->orderBy('dept')->pluck('dept'),
+        'plants' => (clone $baseQuery)->whereNotNull('plant')->distinct()->orderBy('plant')->pluck('plant'),
+      ];
+      return view('request/req_incoming', compact(
+        'reqs', 'search', 'dept', 'plant', 'type', 'status', 'dateFrom', 'dateTo', 'filterOptions'
+      ));
     }
 
     public function verification_form7(Request $request)
