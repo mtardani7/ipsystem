@@ -42,47 +42,45 @@ class HomeController extends Controller
         return view('home/home', compact('dists', 'notes'));
     }
 
-	public function viewlist($divid ,$cat)
+	public function viewlist(Request $request, $divid ,$cat)
     {
       $get_masterlist = '1';
       $divid = $divid;
       $catid = $cat;
+      $search = trim((string) $request->input('search', ''));
+      $status = $request->input('status', 'ALL');
+      if (!in_array($status, ['ALL', 'Active', 'Obsolete'], true)) $status = 'ALL';
       $last_cert_id = Masterlist::where ('DOCID','like','CERT/CERTEKS%')->where('DOCREV','like','00%')->orderBy('INPUTDATE','DESC')->first();
       if ($divid == "ALL_JOB_HO")
       {
-        $div = \App\Division::select('DIVID')->where('plant','HO')->get();
-        $lists = \App\Masterlist::wherein('DIVID',$div)
-        ->where('CATID','JOB')
-        ->orderBy('DOCID')
-        ->orderBy('DOCREV')
-        ->get();
+		$divisions = \App\Division::where('plant','HO')->pluck('DIVID')->all();
+		$query = Masterlist::whereIn('DIVID',$divisions)->where('CATID','JOB');
 
       }
       elseif(in_array($divid, array('ALL JOB Plant 1', 'ALL JOB Plant 2', 'ALL JOB Plant 3', 'ALL JOB Plant 4','ALL JOB Plant 5','ALL JOB Plant 6','ALL JOB Plant 7','ALL JOB Plant 8')))
       {
         $plant = substr($divid,8);
-        $div = \App\Division::select('DIVID')->where('plant',$plant)->get();
-        $lists = \App\Masterlist::wherein('DIVID',$div)
-        ->where('CATID','JOB')
-        ->orderBy('DOCID')
-        ->orderBy('DOCREV')
-        ->get();
+		$divisions = \App\Division::where('plant',$plant)->pluck('DIVID')->all();
+		$query = Masterlist::whereIn('DIVID',$divisions)->where('CATID','JOB');
       }
       elseif($divid == "RPID")
       {
-        $lists = \App\Masterlist::where('CATID','SOP')
-        ->orderBy('DOCID')
-        ->orderBy('DOCREV')
-        ->get();
+		$query = Masterlist::where('CATID','SOP');
       }
       else {
 
-        $lists = \App\Masterlist::where('DIVID',$divid)
-              ->where('CATID',$catid)
-              ->orderBy('DOCID')
-              ->orderBy('DOCREV')
-              ->get();
+		$query = Masterlist::where('DIVID',$divid)->where('CATID',$catid);
       }
+
+      if ($search !== '') {
+        $query->where(function ($filter) use ($search) {
+          $filter->where('DOCID', 'like', '%'.$search.'%')
+            ->orWhere('DOCREV', 'like', '%'.$search.'%')
+            ->orWhere('DOCDESC', 'like', '%'.$search.'%');
+        });
+      }
+      if ($status !== 'ALL') $query->where('DOCSTATUS', $status);
+      $lists = $query->orderBy('DOCID')->orderBy('DOCREV')->get();
 
       // Added by Michael - 26/07/2023
       $buffer = array(); $flag = false;
@@ -111,7 +109,7 @@ class HomeController extends Controller
       // echo '<pre>'; var_dump($buffer); die();
       // EoA by Michael - 26/07/2023
 
-		return view('home/viewlist', compact('lists','divid','catid','get_masterlist','last_cert_id'));
+		return view('home/viewlist', compact('lists','divid','catid','get_masterlist','last_cert_id','search','status'));
     }
 
 

@@ -1,7 +1,7 @@
 @extends('layouts.app')
 
 @section('content')
-<div class="container">
+<div class="container home-viewlist-page">
 
 @if (Session::has('data'))
 <div class="alert alert-danger">{{ Session::get('data') }}</div>
@@ -9,6 +9,27 @@
 @if (Session::has('success'))
 <div class="alert alert-success">{{ Session::get('success') }}</div>
 @endif
+
+<form method="GET" action="{{ route('home-viewlist', ['div' => $divid, 'cat' => $catid]) }}" class="well well-sm home-document-filters">
+	<div class="home-document-filter-row">
+		<div class="home-document-filter-search">
+			<label for="document-list-search">Cari dokumen</label>
+			<input type="text" id="document-list-search" name="search" class="form-control" value="{{ $search }}" placeholder="Doc ID, revisi, atau deskripsi">
+		</div>
+		<div class="home-document-filter-status">
+			<label for="document-list-status">Status</label>
+			<select id="document-list-status" name="status" class="form-control">
+				<option value="ALL" {{ $status === 'ALL' ? 'selected' : '' }}>Semua status</option>
+				<option value="Active" {{ $status === 'Active' ? 'selected' : '' }}>Active</option>
+				<option value="Obsolete" {{ $status === 'Obsolete' ? 'selected' : '' }}>Obsolete</option>
+			</select>
+		</div>
+		<div class="home-document-filter-actions">
+			<button type="submit" class="btn btn-primary">Filter</button>
+			<a href="{{ route('home-viewlist', ['div' => $divid, 'cat' => $catid]) }}" class="btn btn-default">Reset</a>
+		</div>
+	</div>
+</form>
 
 <!-- class="table table-bordered" -->
 <table id="myTable" class="table table-bordered" width='100%' border='0' cellspacing='0' cellpadding='0'>
@@ -72,38 +93,46 @@
 </table>
 
 <style>
-	body {
-		margin: 0;
-		padding: 2rem;
+	.home-document-filters { padding:16px; margin-bottom:15px; }
+	.home-document-filters label { display:block; margin-bottom:6px; font-size:14px; }
+	.home-document-filter-row { display:flex; align-items:flex-end; gap:12px; }
+	.home-document-filter-search { flex:1 1 auto; min-width:0; }
+	.home-document-filter-status { flex:0 0 220px; }
+	.home-document-filter-actions { display:flex; flex:0 0 auto; gap:8px; }
+	@media (max-width:767px) {
+		.home-document-filter-row { align-items:stretch; flex-direction:column; }
+		.home-document-filter-status { flex:auto; width:100%; }
+		.home-document-filter-actions .btn { flex:1; }
 	}
-
-	table {
+	.home-viewlist-page table {
 		text-align: left;
 		position: relative;
-		border-collapse: collapse; 
+		border-collapse: collapse;
 	}
-	th, td {
+	.home-viewlist-page th,
+	.home-viewlist-page td {
 		padding: 0.25rem;
 	}
-	tr.red th {
+	.home-viewlist-page tr.red th {
 		background: red;
 		color: white;
 	}
-	tr.green th {
+	.home-viewlist-page tr.green th {
 		background: green;
 		color: white;
 	}
-	tr.purple th {
+	.home-viewlist-page tr.purple th {
 		background: purple;
 		color: white;
 	}
-	th {
+	.home-viewlist-page th {
 		background: white;
 		position: sticky;
 		top: 0; /* Don't forget this, required for the stickiness */
+		z-index: 5;
 		box-shadow: 0 2px 2px -1px rgba(0, 0, 0, 0.4);
 	}
-	.form-container {
+	.home-viewlist-page .form-container {
 	display: flex;
 	justify-content: flex-start; /* Adjust as needed */
 	}
